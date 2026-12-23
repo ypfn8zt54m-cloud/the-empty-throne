@@ -1,0 +1,26 @@
+# Status
+
+Last updated 2026-12-23. Keep this short, and correct it when it stops being true.
+
+## Works
+
+Lobby and joining by QR code, computer lords, the 3D map with seasons, taxes and economy, building, armies, secret marches, battles with secret plans, sieges, vassals, court and hints, spies and double agents, poison, kidnapping, arson, rumours, clues and accusations, prisoners and ransom, trade, treaties, random events, the yearly council, the crown, winning, saving and loading.
+
+## Not tested yet
+
+- A real phone over Wi-Fi. So far only a phone-sized browser window was used.
+- Several people playing at once in real life. An automated test covers two connections.
+- Balance between people. The numbers come from computer lords only.
+
+## In the design but not built
+
+- Blackmail. People have secrets (`SECRETS` in `content/people.js`) and a good spymaster can reveal them, but there is nothing to do with them yet.
+- A map on the phone.
+- A turn timer. The host can skip a waiting player from the menu.
+- Hiding or destroying evidence. Paying to blame someone else does exist.
+- Loans and foreign armies, apart from single random events.
+
+## Being explored
+
+- Generating the 3D map from real data. Start with `docs/map.md`.
+- Tools that index the code so AI assistants use fewer tokens.

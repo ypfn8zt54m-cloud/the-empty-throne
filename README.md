@@ -37,4 +37,4 @@ The game saves after every move into `saves/`. Saves contain everyone's secrets,
 | `shared/` | Map layout and emblems, used by all of the above |
 
 `npm test` checks the rules. `npm run balance` plays 160 computer games and shows who wins and how.
-See [CONTRIBUTING.md](CONTRIBUTING.md) to add your own ideas.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to add your own ideas. AI assistants should start with [AGENTS.md](AGENTS.md).

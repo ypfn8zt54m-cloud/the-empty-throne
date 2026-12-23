@@ -7,6 +7,12 @@ Nothing goes into the game until Gabriel approves it, so you cannot break anythi
 3. Run `npm test`. If you changed numbers, run `npm run balance` too.
 4. Open a pull request from your copy and say what it adds and why it is fun.
 
+## Using an AI assistant
+
+Open it in the project folder and say what you want. It should read `AGENTS.md` by itself (Claude Code gets there through `CLAUDE.md`). If it seems lost, say: `Read AGENTS.md first.`
+
+Tools that index the code are welcome, but keep their settings and caches out of your pull request. Files that run commands by themselves, such as hooks and `.mcp.json`, need Gabriel's yes first.
+
 ## The easiest start: a random event
 
 Open `content/events.js`, copy an event and change it:
