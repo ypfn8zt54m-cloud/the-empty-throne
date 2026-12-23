@@ -21,7 +21,7 @@ Items marked **(proposed)** were suggested while brainstorming and not explicitl
 - Secret, delayed attacks: only the attacker knows at first; the target finds out around 2-3 turns later.
 
 - NPC loyalty is only ever shown through hints, never as numbers.
-- Friends can propose ideas through GitHub from their own computers. Nothing is added until Gabriel approves it.
+- Friends can propose ideas through GitHub from their own computers. Only invited people can send changes, and nothing is added until Gabriel and one other friend approve it.
 
 - Phones are the private screens: the computer shows the public map, each phone shows that player's secrets and takes secret orders.
 

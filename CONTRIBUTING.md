@@ -1,6 +1,6 @@
 # Adding your idea
 
-Nothing goes into the game until Gabriel approves it, so you cannot break anything by trying.
+Nothing goes into the game until Gabriel and one other friend approve it, so you cannot break anything by trying.
 
 1. Send Gabriel your GitHub username and accept the invitation. Only invited people can send changes. Then make a branch with a short name, such as `event-drunk-bishop`.
 2. Change something. Play it.

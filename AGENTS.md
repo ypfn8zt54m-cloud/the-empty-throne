@@ -106,4 +106,4 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 3. Try it in the browser if it can be seen. Add a computer lord to play alone.
 4. Update this file, `docs/map.md` or `docs/status.md` if you made something in them untrue.
 5. Keep the change to one idea. Do not reformat or tidy unrelated code.
-6. Open a pull request, as described in `CONTRIBUTING.md`. Only Gabriel approves and merges.
+6. Open a pull request, as described in `CONTRIBUTING.md`. It needs approval from Gabriel and one other invited person, not counting its author. Never merge it yourself.
