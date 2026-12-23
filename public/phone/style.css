@@ -81,3 +81,6 @@ dialog::backdrop{background:#000a}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:20;background:#e9dfc9;color:#2a1a14;padding:13px 16px;border-radius:5px;opacity:0;pointer-events:none;transition:opacity .25s;font-weight:700}#toast.on{opacity:1}
 .cover{min-height:100dvh;display:grid;place-content:center;justify-items:center;text-align:center;gap:14px;padding:30px}.cover h1{font-size:44px}
 @media(max-width:359px){.people,.grid2{grid-template-columns:1fr}.res b{font-size:17px}}
+
+#connection,#saveWarning{position:fixed;z-index:100;inset:0 0 auto;background:#672626;color:#fff4dc;text-align:center;padding:10px 12px;font:600 16px/1.4 system-ui;pointer-events:none}
+#saveWarning{inset:auto 0 0}

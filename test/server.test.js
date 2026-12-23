@@ -5,23 +5,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { createGame, advanceTo, COLORS } from '../engine/game.js';
+import { lanAddress } from '../server/lan.js';
 
 const PORT = 4711, SAVES = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function boot() {
+function boot(dir = SAVES, flags = []) {
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, SAVES } });
+    const p = spawn(process.execPath, [...flags, 'server/index.js'], { env: { ...process.env, PORT, SAVES: dir } });
     p.stdout.on('data', (d) => String(d).includes('Big screen') && resolve(p));
     p.stderr.on('data', (d) => reject(new Error(String(d))));
   });
 }
-function client(role, token, opts) {
+function client(role, token, opts, address = '127.0.0.1') {
   const c = { state: null, errors: [], token: token ?? null };
-  c.ws = new WebSocket(`ws://127.0.0.1:${PORT}`, opts);
+  c.ws = new WebSocket(`ws://${address}:${PORT}`, opts);
   c.send = (m) => c.ws.send(JSON.stringify(m));
-  c.act = (a) => c.send({ t: 'act', a });
-  c.ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === 'state') c.state = m; if (m.t === 'error') c.errors.push(m.text); if (m.t === 'token') c.token = m.token; });
+  let seq = 0;
+  c.act = (a, n = ++seq) => c.send({ t: 'act', a, n, generation: c.state.generation, client: 'test' });
+  c.ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === 'join') c.join = m; if (m.t === 'state') c.state = m; if (m.t === 'error') c.errors.push(m.text); if (m.t === 'token') c.token = m.token; });
   return new Promise((r, x) => { c.ws.on('open', async () => { c.send({ t: 'hello', role, token }); await wait(120); r(c); }); c.ws.on('error', x); });
 }
 
@@ -29,7 +32,20 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   let srv = await boot();
   t.after(() => { srv.kill(); fs.rmSync(SAVES, { recursive: true, force: true }); });
 
-  const table = await client('table'), a = await client('phone'), b = await client('phone');
+  const table = await client('table');
+  const url = new URL(table.join.url);
+  assert.equal(url.pathname, '/play');
+  assert.ok(table.join.qr.includes('<svg'));
+  assert.match(await (await fetch(new URL('/health', url))).text(), /The Empty Throne is reachable/);
+  const duplicate = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, SAVES } });
+  let stderr = '';
+  duplicate.stderr.on('data', chunk => { stderr += chunk; });
+  await new Promise(resolve => duplicate.on('close', resolve));
+  assert.match(stderr, /already in use/);
+  assert.doesNotMatch(stderr, /Unhandled 'error'/);
+  assert.equal((await fetch(url)).status, 200);
+  const a = await client('phone', null, { origin: url.origin }, url.hostname);
+  const b = await client('phone');
   a.send({ t: 'join', name: 'Ann', house: '<img src=x>', emblem: 1 });
   b.send({ t: 'join', name: 'Bo', house: 'Blackwater', emblem: 2 });
   await wait(150);
@@ -48,12 +64,28 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   await wait(100);
   assert.match(spy.errors[0], /Ask the host/);
 
-  // Only the active player can end a turn
-  const [now, later] = a.state.me.myTurn ? [a, b] : [b, a];
-  later.act({ type: 'end' }); await wait(80);
-  assert.match(later.errors.at(-1), /not your turn/);
-  now.act({ type: 'feast' }); now.act({ type: 'end' }); await wait(150);
-  assert.ok(later.state.me.myTurn);
+  const now = a, later = b;
+  a.act({ type: 'feast' });
+  b.act({ type: 'feast' });
+  await wait(150);
+  assert.ok(a.state.me.decree && b.state.me.decree);
+  a.act({ type: 'feast' }, 1);
+  b.act({ type: 'end' });
+  await wait(100);
+  assert.equal(a.errors.length, 1);
+  assert.match(b.errors.at(-1), /Unknown action/);
+  const host = what => table.send({ t: 'host', what, generation: table.state.generation });
+  host('pause');
+  await wait(100);
+  const frozen = a.state.pub.now;
+  assert.equal(a.state.pub.paused, true);
+  b.act({ type: 'govern', tax: 3 });
+  await wait(100);
+  assert.match(b.errors.at(-1), /paused/);
+  host('resume');
+  await wait(100);
+  assert.equal(a.state.pub.now, frozen);
+  assert.equal(a.state.pub.paused, false);
 
   // Trading between phones
   const i = now.state.me.me, j = later.state.me.me, gold = later.state.me.res.gold;
@@ -77,6 +109,93 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   const again = await client('phone', now.token);
   assert.equal(again.state.me.me, i);
   assert.equal(again.state.pub.turn, turn);
+  assert.equal(again.state.pub.paused, true);
+  assert.ok(again.state.pub.now > frozen);
   assert.equal(JSON.stringify(again.state.me.res), res);
   for (const c of [table, a, b, spy, table2, again]) c.ws.terminate();
+});
+
+
+test('phone URL prefers Wi-Fi over host-only Ethernet on another private subnet', () => {
+  const adapter = address => [{ address, family: 'IPv4', internal: false }];
+  const interfaces = { 'Ethernet 3': adapter('192.168.56.1'), 'Wi-Fi': adapter('10.0.0.155'), 'vEthernet': adapter('172.17.208.1') };
+  assert.equal(lanAddress(interfaces, ''), '10.0.0.155');
+  assert.equal(lanAddress(interfaces, '192.168.56.1'), '192.168.56.1');
+  assert.equal(lanAddress(interfaces, 'example.com'), '10.0.0.155');
+});
+
+async function until(predicate) {
+  for (let i = 0; i < 120; i++) {
+    if (predicate()) return;
+    await wait(50);
+  }
+  assert.fail('Timed out waiting for server state');
+}
+
+test('overlapping battles finish across a season with a lost phone and EPERM on autosave rename', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-battle-'));
+  const seats = [0, 1].map(i => ({ name: 'P' + i, house: 'House' + i, color: COLORS[i], emblem: i, token: 'seat' + i }));
+  const S = createGame({ seed: 43, players: seats });
+  const sites = S.provinces.filter(v => v.kind === 'wild');
+  for (const [i, a] of S.armies.entries()) {
+    Object.assign(a, { status: 'march', path: [sites[i].id], target: sites[i].id, due: 39400 + i * 1200 });
+  }
+  advanceTo(S, 58000);
+  assert.equal(S.battles.length, 2);
+  const file = path.join(dir, 'match.json');
+  fs.writeFileSync(file, JSON.stringify({ id: 'match', seats, state: S }));
+  // Inject the Windows rename error in this child only, after the temp write.
+  const lock = path.join(dir, 'locked');
+  const preload = `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const rename = fs.renameSync;
+    fs.renameSync = (src, dest) => {
+      if (dest === path.join(process.env.SAVES, 'match.json') &&
+          fs.existsSync(path.join(process.env.SAVES, 'locked'))) {
+        throw Object.assign(new Error('Operation not permitted'), { code: 'EPERM', syscall: 'rename' });
+      }
+      return rename(src, dest);
+    };
+  `;
+  const srv = await boot(dir, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);
+  const clients = [];
+  t.after(() => {
+    for (const c of clients) c.ws.terminate();
+    srv.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const table = await client('table');
+  clients.push(table);
+  table.send({ t: 'host', what: 'load', id: 'match' });
+  await until(() => table.state.started);
+  const a = await client('phone', seats[0].token), b = await client('phone', seats[1].token);
+  clients.push(a, b);
+  assert.equal(table.state.pub.battles.length, 2);
+  const host = what => table.send({ t: 'host', what, generation: table.state.generation });
+  host('resume');
+  await until(() => !a.state.pub.paused);
+  const q = a.state.me.prompts.find(q => q.kind === 'battle');
+  a.act({ type: 'answer', id: q.id, option: 'charge' });
+  await until(() => !a.state.me.prompts.some(x => x.id === q.id));
+  b.ws.terminate();
+  fs.writeFileSync(lock, '');
+  await until(() => table.state.saveFailed);
+  await until(() => table.state.pub.turn === 1 && table.state.pub.battles.length === 0);
+  assert.ok(table.state.pub.log.filter(l => l.type === 'battle').length >= 2);
+  assert.equal(table.state.pub.paused, false);
+  assert.equal(JSON.parse(fs.readFileSync(file)).state.turn, 0);
+  assert.equal(JSON.parse(fs.readFileSync(file + '.tmp')).state.turn, 1);
+  fs.unlinkSync(lock);
+  // No action should be needed to trigger recovery.
+  await until(() => !table.state.saveFailed);
+  assert.equal(JSON.parse(fs.readFileSync(file)).state.turn, 1);
+  assert.equal(fs.existsSync(file + '.tmp'), false);
+  const back = await client('phone', seats[1].token);
+  clients.push(back);
+  assert.equal(back.state.me.me, 1);
+  back.act({ type: 'govern', tax: 3 });
+  await until(() => back.state.me.tax === 3 && !table.state.saveFailed);
+  assert.equal(JSON.parse(fs.readFileSync(file)).state.turn, 1);
+  assert.deepEqual(back.errors, []);
 });

@@ -1,23 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld } from '../shared/world.js';
-import { createGame, act, active, force, COLORS } from '../engine/game.js';
-import { botTurn, botAnswer } from '../engine/ai.js';
+import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
+import { nextDueAt } from '../engine/time.js';
 import { publicView, privateView } from '../engine/view.js';
 
 const lords = (n, bot = false) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, house: `House${i}`, color: COLORS[i], emblem: i, bot }));
 
 // Plays a whole game with every seat driven through the public actions.
 export function play(seed, n, maxTurns = 160) {
-  const S = createGame({ seed, players: lords(n) });
+  const S = createGame({ seed, players: lords(n, true) });
   let guard = 0;
   while (S.winner == null && S.turn < maxTurns && guard++ < 20000) {
-    const q = S.prompts[0];
-    if (q) { act(S, q.pid, { type: 'answer', id: q.id, option: botAnswer(S, q) }); continue; }
-    const pid = active(S);
-    assert.notEqual(pid, null, `stuck in ${S.phase} with queue ${S.queue}`);
-    botTurn(S, pid, (a) => { try { act(S, pid, a); return true; } catch (e) { if (!(e instanceof Error) || e.constructor !== Error) throw e; return false; } });
-    if (S.winner == null && active(S) === pid) act(S, pid, { type: 'end' });
+    advanceTo(S, nextDueAt(S));
     check(S);
   }
   return S;
@@ -69,7 +64,7 @@ test('nobody receives secrets that are not theirs', () => {
 
 test('bad input is refused', () => {
   const S = createGame({ seed: 3, players: lords(3) });
-  const pid = active(S);
+  const pid = 0;
   const bad = [
     { type: 'constructor' }, { type: '__proto__' }, { type: 'govern', tax: 99 }, { type: 'market', good: 'gold', qty: 1 },
     { type: 'market', good: 'grain', qty: -5, buy: true }, { type: 'offer', to: pid, give: { gold: 1 } },
@@ -78,20 +73,20 @@ test('bad input is refused', () => {
     { type: 'build', prov: 0, what: 'walls' }, { type: 'plot', what: 'toString', target: (pid + 1) % 3 }, null,
   ];
   for (const a of bad) assert.throws(() => act(S, pid, a), Error, JSON.stringify(a));
-  assert.throws(() => act(S, (pid + 1) % 3, { type: 'end' }), /not your turn/);
+  assert.throws(() => act(S, (pid + 1) % 3, { type: 'end' }), /Unknown action/);
 });
 
-test('one decree and one private word per turn', () => {
+test('one decree and one private word per recharge', () => {
   const S = createGame({ seed: 3, players: lords(2) });
-  const pid = active(S);
+  const pid = 0;
   act(S, pid, { type: 'feast' });
-  assert.throws(() => act(S, pid, { type: 'feast' }), /already given your decree/);
+  assert.throws(() => act(S, pid, { type: 'feast' }), /decree is not ready/);
   act(S, pid, { type: 'investigate' });
-  assert.throws(() => act(S, pid, { type: 'investigate' }), /already used/);
+  assert.throws(() => act(S, pid, { type: 'investigate' }), /word is not ready/);
 });
 
-test('the host can force a stuck table forward', () => {
+test('unanswered prompts never stall the clock', () => {
   const S = createGame({ seed: 8, players: lords(3) });
-  for (let i = 0; i < 400 && S.winner == null; i++) force(S);
+  for (let i = 0; i < 400 && S.winner == null; i++) advanceTo(S, nextDueAt(S));
   assert.ok(S.turn > 20);
 });

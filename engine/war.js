@@ -1,3 +1,5 @@
+import { DECISION } from './time.js';
+import { THRONE_SEASONS } from '../content/rules.js';
 // Marching, battles, sieges and capture.
 import { TACTICS } from '../content/rules.js';
 import { findPath } from '../shared/world.js';
@@ -11,6 +13,7 @@ export function makeArmy(S, owner, loc, men, extra = {}) {
     id: nid(S), owner, loc, men: Math.round(men), quality: 3, morale: 60, general: null, lead: false,
     path: [], target: null, status: 'muster', feint: null, merc: false, ...extra,
   };
+  if (S.v === 2 && a.status === 'muster') a.due = S.now + S.seasonMs;
   S.armies.push(a);
   return a;
 }
@@ -33,6 +36,7 @@ export function goHome(S, a) {
   a.path = findPath(S.provinces, a.loc, home) || [];
   a.target = home;
   a.status = 'march';
+  if (S.v === 2) a.due = S.now + S.seasonMs;
 }
 
 // Everyone on the way gets a chance to notice. Clues get sharper as the army gets closer.
@@ -63,18 +67,76 @@ const REG = (S, pid) => `House ${P(S, pid).house}'s`;
 
 export function moveArmies(S) {
   for (const a of [...S.armies]) {
+    if (S.v === 2 && (a.lock || a.due > S.now)) continue;
     if (a.status === 'muster') { a.status = 'camp'; continue; }
     if (a.status !== 'march') continue;
     if (S.season === 3) { a.men = Math.round(a.men * 0.95); a.morale = clamp(a.morale - 6); }
     if (a.path.length) a.loc = a.path.shift();
     const dest = S.provinces[a.target];
     if (a.path.length) {
+      if (S.v === 2) a.due = S.now + S.seasonMs;
       const hostile = dest.owner == null ? false : !friendly(S, dest.owner, a.owner);
       if (hostile) sightings(S, a, dest, a.path.length);
       continue;
     }
-    arrive(S, a, dest);
+    if (S.v === 1) arrive(S, a, dest);
+    else {
+      a.status = 'arrived';
+      a.tie = rand(S);
+    }
   }
+  if (S.v === 2) processArrivals(S);
+  mergeCamps(S);
+}
+
+// Hold later arrivals outside the engagement. Re-evaluate allegiance after each fight.
+function processArrivals(S) {
+  for (const v of S.provinces) {
+    if (v.lock) continue;
+    const waiting = S.armies.filter(a => a.loc === v.id && a.status === 'arrived');
+    const priority = a => friendly(S, v.owner, a.owner) ? 0 : 1;
+    waiting.sort((a, b) => a.due - b.due || priority(a) - priority(b) || a.tie - b.tie || a.id - b.id);
+    for (const a of waiting) {
+      if (v.lock) break;
+      arrive(S, a, v);
+      const b = S.battles.find(x => x.prov === v.id);
+      if (!b) continue;
+      b.due = S.now + DECISION;
+      v.lock = b.id;
+      for (const id of [b.att, ...b.defArmies, ...b.helpers.map(h => h.army)]) army(S, id).lock = b.id;
+      askBattle(S, b);
+    }
+  }
+}
+
+export function finishBattles(S) {
+  for (const b of [...S.battles]) {
+    if (b.due > S.now) continue;
+    const v = S.provinces[b.prov];
+    S.battles.splice(S.battles.indexOf(b), 1);
+    const committed = S.armies.filter(a => a.lock === b.id);
+    for (const a of committed) {
+      const g = N(S, a.general);
+      if (!g?.alive || g.court !== a.owner || g.captiveOf != null) a.general = null;
+      if (N(S, P(S, a.owner).ruler).captiveOf != null) a.lead = false;
+      delete a.lock;
+    }
+    delete v.lock;
+    const attacker = army(S, b.att);
+    if ((b.relief ? v.siege?.by : v.owner) === b.defPid) resolveBattle(S, b);
+    else if (attacker) goHome(S, attacker);
+    for (const a of committed) {
+      if (!S.armies.includes(a)) continue;
+      if (a.pendingMen != null) {
+        a.men = Math.round(a.men * a.pendingMen);
+        delete a.pendingMen;
+        if (a.men < 60) dropArmy(S, a);
+      }
+      if (a.status === 'muster' && a.due <= S.now) a.status = 'camp';
+    }
+    if (v.siege && !army(S, v.siege.army)) v.siege = null;
+  }
+  processArrivals(S);
   mergeCamps(S);
 }
 
@@ -289,6 +351,8 @@ function aftermath(S, l, by, v) {
 }
 export function capture(S, n, by, v) {
   n.captiveOf = by;
+  n.captivity = (n.captivity || 0) + 1;
+  if (n.role === 'ruler') for (const a of S.armies) if (a.owner === n.court) a.lead = false;
   n.resolve = Math.round(clamp(n.loyalty * 0.9 + 10));
   for (const a of S.armies) if (a.general === n.id) a.general = null;
   log(S, 'captive', `${n.name} of House ${P(S, n.court).house} was taken prisoner${v ? ` at ${v.name}` : ''}.`, { pid: n.court, prov: v?.id });
@@ -309,6 +373,7 @@ function afterWin(S, a, v, b) {
 function startSiege(S, v, a) {
   a.status = 'siege'; a.target = null; a.path = []; a.loc = v.id;
   v.siege = { by: a.owner, army: a.id, supplies: 2 + v.b.walls + (v.kind === 'capital' ? 1 : 0), order: 'starve', defOrder: 'hold', since: S.turn };
+  if (S.v === 2) v.siege.due = S.now + S.seasonMs;
   log(S, 'siege', `${lordName(S, a.owner)} has laid siege to ${v.name}.`, { prov: v.id, pid: a.owner });
   tell(S, v.owner, 'warning', `${v.name} is surrounded. You have food behind the walls for ${v.siege.supplies} seasons.`, { prov: v.id, level: 1 });
 }
@@ -316,7 +381,11 @@ function startSiege(S, v, a) {
 export function runSieges(S) {
   for (const v of S.provinces) {
     const s = v.siege;
-    if (!s) continue;
+    if (!s || v.lock) continue;
+    if (S.v === 2) {
+      if (s.due > S.now) continue;
+      s.due = S.now + S.seasonMs;
+    }
     const a = army(S, s.army);
     if (!a || a.men < 60) { v.siege = null; if (a) dropArmy(S, a); log(S, 'siege', `The siege of ${v.name} melted away.`, { prov: v.id }); continue; }
     if (s.order === 'lift') { v.siege = null; goHome(S, a); log(S, 'siege', `${lordName(S, s.by)} has abandoned the siege of ${v.name}.`, { prov: v.id }); continue; }
@@ -393,7 +462,7 @@ export function takeProvince(S, v, a) {
     v.garrison = Math.max(150, Math.round(v.garrison * 0.5));
     v.unrest = clamp(v.unrest + 15);
     S.pacts = S.pacts.filter((x) => !pactsBetween(S, by, old).includes(x));
-    for (const x of S.armies) if (x.loc === v.id && x.owner !== by && x.owner !== old) goHome(S, x);
+    for (const x of S.armies) if (x.status === 'camp' && x.loc === v.id && x.owner !== by && x.owner !== old) goHome(S, x);
     goHome(S, a);
     log(S, 'capture', `${v.name} has fallen. House ${p.house} kneels to ${lordName(S, by)}, who takes ${loot} gold from the vault.`, { prov: v.id, pid: by, old });
     return;
@@ -410,6 +479,11 @@ export function takeProvince(S, v, a) {
 
 export function crown(S, pid) {
   S.throne = { king: pid, since: S.turn, held: 0, defy: [], traitor: null, tribute: 1 };
+  if (S.v === 2) {
+    S.throne.reign = nid(S);
+    S.throne.winAt = S.now + THRONE_SEASONS * S.seasonMs;
+    S.prompts = S.prompts.filter(q => q.kind !== 'kneel');
+  }
   for (const p of S.players) if (p.id !== pid) {
     ask(S, p.id, {
       kind: 'kneel', title: 'There is a new king', def: 'defy',
@@ -433,7 +507,7 @@ function join(S, into, a) {
 function mergeCamps(S) {
   const seen = {};
   for (const a of [...S.armies]) {
-    if (a.status !== 'camp') continue;
+    if (a.status !== 'camp' || a.lock || S.provinces[a.loc].lock) continue;
     const k = a.owner + ':' + a.loc + ':' + a.merc;
     if (seen[k]) join(S, seen[k], a); else seen[k] = a;
   }
