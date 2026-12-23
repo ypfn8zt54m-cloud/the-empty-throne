@@ -2,6 +2,8 @@
 
 **Snapshot of 23 December 2026 · Working tree based on `ba6f72e`**
 
+> Since this was written: the host can choose seasons of 1, 2 or 3 minutes (2 by default), `AGENTS.md` describes real-time play, and CCE is optional. Where this file disagrees with `AGENTS.md`, follow `AGENTS.md`.
+
 Read this alongside [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md). The game now runs in **simultaneous real time**. The latest phone redesign is **a standalone proposal awaiting review**. Continue design revisions in [docs/phone-redesign.html](docs/phone-redesign.html) until the owner asks for live integration.
 
 ## Check your copy first

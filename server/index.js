@@ -267,11 +267,11 @@ const HOST = {
     room.seats.splice(seat, 1);
     for (const w of sockets) if (w.seat === seat) w.seat = null; else if (w.seat > seat) w.seat--;
   },
-  start() {
+  start({ minutes }) {
     if (room.state) return;
     if (room.seats.length < 2) throw new Error('You need at least two lords. Add a computer lord to play alone.');
     if (room.seats.every((s) => s.bot)) throw new Error('At least one person has to join.');
-    room.state = createGame({ seed: crypto.randomInt(1, 2 ** 31 - 1), players: room.seats });
+    room.state = createGame({ seed: crypto.randomInt(1, 2 ** 31 - 1), players: room.seats, minutes });
     room.id = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
     generation = crypto.randomUUID();
     room.seen = new Set();

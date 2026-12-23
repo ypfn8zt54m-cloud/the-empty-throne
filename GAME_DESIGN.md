@@ -9,7 +9,7 @@ Items marked **(proposed)** were suggested while brainstorming and not explicitl
 - Multiplayer with friends; each player runs their own territory and castle.
 - Realistic, not arcade: taxes, economy, treasury, happiness. Mismanagement makes a realm decline.
 - Diplomacy and trade between players, but the game must push towards strategy and war.
-- Turn-based rotation, one move per turn. First version is played on one shared computer.
+- First asked for turn-based rotation, one move per turn. Replaced on 2026-12-23: Martin built real-time play, and Gabriel merged it and asked for slower seasons. All lords act at once, and the host picks seasons of 1, 2 or 3 minutes. Played on one shared computer.
 - Random events that set players back or push them forward.
 - Impressive graphics: not pixelated, not generic "AI slop".
 - Games can run very long, so saving and resuming is required.
@@ -56,7 +56,7 @@ Items marked **(proposed)** were suggested while brainstorming and not explicitl
 - Each lacks something important. With fewer players, missing resources go in the contested land.
 
 ## Waiting and table play (proposed)
-- Optional turn timer, instant responses to attacks and offers, a yearly Council where everyone votes.
+- Instant responses to attacks and offers, a yearly Council where everyone votes.
 - Desperate options: ruthless loans, mercenaries, foreign armies.
 
 ## Goal (proposed)
@@ -74,10 +74,10 @@ Items marked **(proposed)** were suggested while brainstorming and not explicitl
 - With no heir, a distant cousin takes over with a weaker claim.
 - Each player picks a family name, colors and coat of arms.
 
-## Turns (proposed)
-- One turn is one season.
+## Seasons (proposed)
+- Everyone acts at once. Orders, marches and plots take whole seasons.
 - Governing is free: taxes, rations, army pay, trade offers.
-- One Royal Decree per turn: build, raise an army, march, diplomacy, marriage, feast, spy.
+- One Royal Decree per season: build, raise an army, march, diplomacy, marriage, feast, spy.
 
 ## Economy (proposed)
 - High taxes: gold now, then unrest, flight, less food and income, revolt.
