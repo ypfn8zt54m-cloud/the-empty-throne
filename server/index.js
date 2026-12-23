@@ -18,7 +18,7 @@ fs.mkdirSync(SAVES, { recursive: true });
 const PORT = Number(process.env.PORT) || 4600;
 
 // ------------------------------------------------------------ files
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json' };
 // Only these folders are reachable. Saves hold everyone's secrets and are never served.
 const MOUNTS = [
   ['/shared/', path.join(ROOT, 'shared')],

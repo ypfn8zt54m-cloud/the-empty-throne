@@ -100,6 +100,32 @@ test('the host picks how long a season lasts', () => {
   for (const minutes of [0, 0.01, 4, '2', null, NaN]) assert.throws(() => createGame({ seed: 5, players: lords(2), minutes }), /how long a season/);
 });
 
+test('the forecast on the phone matches what happens', () => {
+  let checked = 0;
+  for (let seed = 1; seed < 9; seed++) {
+    const S = createGame({ seed, players: lords(3) });
+    S.throne.king = seed % 2 ? 1 : null; // half the time somebody collects tribute
+    if (S.throne.king != null) S.throne.winAt = 1e12;
+    S.provinces[0].owner = S.throne.king;
+    act(S, 0, { type: 'govern', tax: 3 });
+    advanceTo(S, 50_000);
+    act(S, 0, { type: 'govern', tax: 1, rations: 2, pay: 2 });
+    for (let i = 0; i < 3; i++) {
+      S.prompts = [];
+      const before = { ...S.players[0].res }, f = privateView(S, 0).forecast;
+      const steward = Object.values(S.npcs).find((n) => n.court === 0 && n.role === 'steward');
+      if (steward) steward.loyalty = 90;
+      advanceTo(S, S.nextSeason);
+      assert.equal(S.players[0].res.gold, Math.max(0, before.gold + f.gold));
+      assert.equal(S.players[0].res.grain, Math.max(0, before.grain + f.grain));
+      assert.equal(f.hungry === 0, before.grain + f.grain < 0);
+      for (const g of ['iron', 'timber', 'salt', 'horses']) assert.equal(S.players[0].res[g], before[g] + f[g]);
+      checked++;
+    }
+  }
+  assert.equal(checked, 24);
+});
+
 test('unanswered prompts never stall the clock', () => {
   const S = createGame({ seed: 8, players: lords(3) });
   for (let i = 0; i < 400 && S.winner == null; i++) advanceTo(S, nextDueAt(S));

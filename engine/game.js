@@ -570,21 +570,73 @@ function accrue(S, p) {
   ledger.at = S.now;
 }
 
+// Average of the settings in force this season, if nothing changes before it ends.
 function policy(S, p) {
-  if (S.v === 2) accrue(S, p);
-  const avg = (key, table, field) => table.reduce((sum, row, i) => {
-    const weight = p.ledger ? p.ledger[key][i] / S.seasonMs : Number(p[key] === i);
-    return sum + weight * (typeof field === 'function' ? field(i) : row[field]);
-  }, 0);
-  const result = {
+  const share = (key, i) => (p.ledger ? (p.ledger[key][i] + (p[key] === i ? S.nextSeason - p.ledger.at : 0)) / S.seasonMs : Number(p[key] === i));
+  const avg = (key, table, field) => table.reduce((sum, row, i) => sum + share(key, i) * (typeof field === 'function' ? field(i) : row[field]), 0);
+  return {
     rate: avg('tax', TAX, 'per1000'), pressure: avg('tax', TAX, i => i),
     harsh: avg('tax', TAX, i => i === 4 ? 10 : 0),
     peasants: avg('tax', TAX, 'peasants') + avg('rations', RATIONS, 'peasants'),
     unrest: avg('tax', TAX, 'unrest') + avg('rations', RATIONS, 'unrest'),
     wages: avg('pay', PAY, 'cost'), morale: avg('pay', PAY, 'morale'), eat: avg('rations', RATIONS, 'eat'),
   };
-  delete p.ledger;
-  return result;
+}
+
+// What one season brings in and uses up. Changes nothing, so the phone's forecast can use it too.
+function books(S, p, rates, season = S.season) {
+  const L = lands(S, p.id), men = armiesOf(S, p.id);
+  const soldiers = men.filter((a) => !a.merc).reduce((s, a) => s + a.men, 0);
+  const people = L.reduce((s, v) => s + v.pop, 0);
+  // Soldiers are farmers. Men away at harvest time are missed.
+  const labour = clamp(1 - (soldiers / Math.max(1, people + soldiers)) * 2.6, 0.55, 1);
+  let gold = 0, grain = 0;
+  const got = { iron: 0, timber: 2, salt: 0, horses: 0 };
+  for (const v of L) {
+    if (v.siege) continue;
+    const calm = clamp(1.15 - v.unrest / 120, 0.35, 1.1);
+    gold += (v.pop / 1000) * rates.rate * calm + (v.b.market || 0) * 13 * (S.law?.id === 'open-roads' ? 1.35 : 1);
+    grain += (v.pop / 1000) * YIELD[v.biome] * HARVEST[season] * labour * (1 + (v.b.farms || 0) * 0.22) * calm * (v.resource === 'grain' && v.kind === 'wild' ? 1.5 : 1);
+    const out = (v.kind === 'home' ? 8 : 6) * (1 + (v.b.workshop || 0) * 0.6) * calm;
+    if (v.resource === 'silver') gold += out * 4; else if (v.resource && v.resource !== 'grain') got[v.resource] += out;
+    if (v.kind === 'capital') gold += 45;
+  }
+  gold += skill(S, p.id, 'steward') * 2 + p.ap.merchants * 0.18 + (p.region === 'coast' ? 24 : 0);
+  const wages = men.reduce((s, a) => s + (a.men / 1000) * (a.merc ? 70 : 26) * rates.wages, 0) + L.reduce((s, v) => s + v.garrison * 0.008, 0);
+  const eaten = ((people / 1000) * 9 + (soldiers / 1000) * 14) * rates.eat;
+  return { L, men, labour, gold, grain, got, wages, eaten };
+}
+
+// Who takes a cut of a lord's income.
+function dues(S, p, gold) {
+  const share = Math.max(0, gold), K = S.throne, to = [];
+  if (p.liege != null) to.push([p.liege, share * 0.25]);
+  if (K.king != null && K.king !== p.id && !K.defy.includes(p.id)) to.push([K.king, share * [0.06, 0.12, 0.2][K.tribute]]);
+  return to;
+}
+const spoilage = (season, salt) => (season === 3 ? (salt >= 8 ? 0.03 : 0.14) : 0);
+
+// What the lord can expect if nothing changes. A thieving steward is left out on purpose:
+// coming up short is the clue. `hungry` is how many seasons ahead the grain runs out, or null.
+export function forecast(S, p) {
+  const now = books(S, p, policy(S, p));
+  let owed = dues(S, p, now.gold).reduce((s, [, t]) => s + t, 0);
+  if (S.law?.id === 'war-tax') owed += Math.min(15, p.res.gold);
+  let grain = p.res.grain, salt = p.res.salt, first, hungry = null;
+  const later = policy(S, { ...p, ledger: null });
+  for (let k = 0; k < 4 && hungry == null; k++) {
+    const season = (S.season + k) % 4, b = k ? books(S, p, later, season) : now;
+    grain = Math.round(grain * (1 - spoilage(season, salt)) + b.grain - b.eaten);
+    if (season === 3 && salt >= 8) salt -= 8;
+    if (!k) first = { grain, salt: salt + Math.round(b.got.salt) };
+    if (grain < 0) hungry = k;
+  }
+  const { iron, timber, horses } = now.got;
+  return {
+    gold: Math.round(now.gold - now.wages - owed), grain: first.grain - p.res.grain, salt: first.salt - p.res.salt,
+    iron: Math.round(iron), timber: Math.round(timber), horses: Math.round(horses),
+    income: Math.round(now.gold), wages: Math.round(now.wages), owed: Math.round(owed), harvest: Math.round(now.grain), eaten: Math.round(now.eaten), hungry,
+  };
 }
 
 export const STEPS = {
@@ -592,35 +644,14 @@ export const STEPS = {
     const tribute = {};
     for (const p of S.players) {
       const rates = policy(S, p);
-      const L = lands(S, p.id);
-      const men = armiesOf(S, p.id);
-      const soldiers = men.filter((a) => !a.merc).reduce((s, a) => s + a.men, 0);
-      const people = L.reduce((s, v) => s + v.pop, 0);
-      // Soldiers are farmers. Men away at harvest time are missed.
-      const labour = clamp(1 - (soldiers / Math.max(1, people + soldiers)) * 2.6, 0.55, 1);
-      let gold = 0, grain = 0;
-      const got = { iron: 0, timber: 2, salt: 0, horses: 0 };
-      for (const v of L) {
-        if (v.siege) continue;
-        const calm = clamp(1.15 - v.unrest / 120, 0.35, 1.1);
-        gold += (v.pop / 1000) * rates.rate * calm + (v.b.market || 0) * 13 * (S.law?.id === 'open-roads' ? 1.35 : 1);
-        grain += (v.pop / 1000) * YIELD[v.biome] * HARVEST[S.season] * labour * (1 + (v.b.farms || 0) * 0.22) * calm * (v.resource === 'grain' && v.kind === 'wild' ? 1.5 : 1);
-        const out = (v.kind === 'home' ? 8 : 6) * (1 + (v.b.workshop || 0) * 0.6) * calm;
-        if (v.resource === 'silver') gold += out * 4; else if (v.resource && v.resource !== 'grain') got[v.resource] += out;
-        if (v.kind === 'capital') gold += 45;
-      }
-      gold += skill(S, p.id, 'steward') * 2 + p.ap.merchants * 0.18 + (p.region === 'coast' ? 24 : 0);
+      delete p.ledger;
+      let { L, men, labour, gold, grain, got, wages, eaten } = books(S, p, rates);
       const steward = holder(S, p.id, 'steward');
       if (steward && steward.loyalty < 30 && has(steward, 'greedy')) { gold -= 14; if (chance(S, 0.3)) tell(S, p.id, 'rumour', 'The treasury counts keep coming out a little short.'); }
-      const wages = men.reduce((s, a) => s + (a.men / 1000) * (a.merc ? 70 : 26) * rates.wages, 0) + L.reduce((s, v) => s + v.garrison * 0.008, 0);
-      const spoil = S.season === 3 ? (p.res.salt >= 8 ? 0.03 : 0.14) : 0;
+      const spoil = spoilage(S.season, p.res.salt);
       if (S.season === 3 && p.res.salt >= 8) p.res.salt -= 8;
-      const eaten = ((people / 1000) * 9 + (soldiers / 1000) * 14) * rates.eat;
-      const share = Math.max(0, gold);
       let owed = 0;
-      if (p.liege != null) { const t = share * 0.25; tribute[p.liege] = (tribute[p.liege] || 0) + t; owed += t; }
-      const K = S.throne;
-      if (K.king != null && K.king !== p.id && !K.defy.includes(p.id)) { const t = share * [0.06, 0.12, 0.2][K.tribute]; tribute[K.king] = (tribute[K.king] || 0) + t; owed += t; }
+      for (const [to, t] of dues(S, p, gold)) { tribute[to] = (tribute[to] || 0) + t; owed += t; }
       if (S.law?.id === 'war-tax') owed += Math.min(15, p.res.gold);
       const before = { gold: p.res.gold, grain: p.res.grain };
       p.res.gold += Math.round(gold - wages - owed);

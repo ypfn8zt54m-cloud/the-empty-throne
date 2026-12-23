@@ -6,19 +6,20 @@ Last updated 2026-12-23. Keep this short, and correct it when it stops being tru
 
 Real-time play with seasons of 1, 2 or 3 minutes, timed battles, pause and resume, and Wi-Fi phone links. The host can finish a legacy save’s last rotation before switching to real time.
 
+The phone has Martin's look: the decree letter with its seal, a map for marching, a forecast of every store, warnings before food or gold runs out, and tips during the first year.
+
 Lobby and joining by QR code, computer lords, the 3D map with seasons, taxes and economy, building, armies, secret marches, battles with secret plans, sieges, vassals, court and hints, spies and double agents, poison, kidnapping, arson, rumours, clues and accusations, prisoners and ransom, trade, treaties, random events, the yearly council, the crown, winning, saving and loading.
 
 ## Not tested yet
 
-- A real phone over Wi-Fi. So far only a phone-sized browser window was used.
+- A complete game on real phones over Wi-Fi. The new phone look was only tried in phone-sized browser windows, 375 and 320 wide.
 - Several people playing at once in real life. Automated tests cover the advertised LAN link, two WebSocket players, reconnecting, overlapping battles across a season boundary and a failed autosave.
 - Balance between people. The numbers come from computer lords only.
 
 ## In the design but not built
 
-- The new phone look. `docs/phone-redesign.html` is a demo with made-up numbers.
 - Blackmail. People have secrets (`SECRETS` in `content/people.js`) and a good spymaster can reveal them, but there is nothing to do with them yet.
-- A map on the phone.
+- Each lord seeing their own version of the map. The phone map shows only what is public, and your own camps.
 - Hiding or destroying evidence. Paying to blame someone else does exist.
 - Loans and foreign armies, apart from single random events.
 

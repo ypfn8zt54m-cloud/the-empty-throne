@@ -4,7 +4,7 @@
 
 > Since this was written: the host can choose seasons of 1, 2 or 3 minutes (2 by default), `AGENTS.md` describes real-time play, and CCE is optional. Where this file disagrees with `AGENTS.md`, follow `AGENTS.md`.
 
-Read this alongside [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md). The game now runs in **simultaneous real time**. The latest phone redesign is **a standalone proposal awaiting review**. Continue design revisions in [docs/phone-redesign.html](docs/phone-redesign.html) until the owner asks for live integration.
+Read this alongside [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md). The game now runs in **simultaneous real time**. The phone redesign in [docs/phone-redesign.html](docs/phone-redesign.html) has since been **built into the live phone** in `public/phone/`. Make further changes there.
 
 ## Check your copy first
 

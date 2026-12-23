@@ -1,9 +1,8 @@
 // What each screen is allowed to know. Anything secret must be filtered here,
 // because friends share a Wi-Fi network and curiosity is a powerful thing.
 import { P, N, court, captives, armiesOf, lands, lordName, holder, has } from './core.js';
-import { active, levyRoom } from './game.js';
+import { active, levyRoom, forecast } from './game.js';
 import { hint } from './plots.js';
-import { PAY, RATIONS } from '../content/rules.js';
 import { REGIONS } from '../shared/world.js';
 
 const word = (v, w) => w[Math.min(w.length - 1, Math.floor((v / 100.01) * w.length))];
@@ -42,18 +41,13 @@ export function privateView(S, pid) {
     id: n.id, name: n.name, sex: n.sex, role: n.role, age: n.age, face: n.face, traits: n.traits, court: n.court,
     skill: n.skill >= 8 ? 'brilliant' : n.skill >= 6 ? 'capable' : n.skill >= 4 ? 'ordinary' : 'poor',
   });
-  const men = armiesOf(S, pid), land = lands(S, pid);
-  const average = (key, table, field) => !p.ledger ? table[p[key]][field] :
-    table.reduce((sum, row, i) => sum + row[field] * (p.ledger[key][i] + (i === p[key] ? S.nextSeason - p.ledger.at : 0)) / S.seasonMs, 0);
-  const wages = men.reduce((n, a) => n + a.men * (a.merc ? 0.070 : 0.026), 0) * average('pay', PAY, 'cost') + land.reduce((n, v) => n + v.garrison * 0.008, 0);
-  const eaten = (land.reduce((n, v) => n + v.pop * 0.009, 0) + men.reduce((n, a) => n + (a.merc ? 0 : a.men * 0.014), 0)) * average('rations', RATIONS, 'eat');
   const incoming = new Set(armiesOf(S, pid).map((a) => a.id));
   const spymaster = holder(S, pid, 'spymaster');
   return {
     me: pid, home: p.home, region: p.region, res: p.res, tax: p.tax, rations: p.rations, pay: p.pay, ap: Object.fromEntries(Object.entries(p.ap).map(([k, v]) => [k, Math.round(v)])),
     honour: Math.round(p.honour), dread: Math.round(p.dread), decreeAt: p.decreeAt, wordAt: p.wordAt, last: p.last, liege: p.liege, wins: p.wins,
     ambition: { text: p.ambition.text, done: p.ambition.done },
-    projection: { wages: Math.round(wages), eaten: Math.round(eaten) },
+    forecast: forecast(S, p),
     canOrder: S.v === 1 ? active(S) === pid : !S.paused && S.phase === 'live',
     decree: S.v === 1 ? p.decree : p.decreeAt > S.now,
     word: S.v === 1 ? p.word : p.wordAt > S.now,
