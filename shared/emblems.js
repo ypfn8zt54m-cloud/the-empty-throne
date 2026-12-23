@@ -1,0 +1,20 @@
+// House emblems as SVG paths in a 100 x 100 box. Order matters: saves store the index.
+export const EMBLEMS = [
+  { name: 'Sword', d: 'M50 6 57 18V60H72V68H57V82A7 7 0 1 1 43 82V68H28V60H43V18Z' },
+  { name: 'Tower', d: 'M26 14H36V24H45V14H55V24H64V14H74V36L68 42V76H76V88H24V76H32V42L26 36ZM44 88V70A6 6 0 0 1 56 70V88Z' },
+  { name: 'Star', d: 'M50 5 60 38 95 38 67 58 78 92 50 71 22 92 33 58 5 38 40 38Z' },
+  { name: 'Crescent', d: 'M66 10A42 42 0 1 0 66 90A34 34 0 1 1 66 10ZM74 34 78 45 90 45 80 52 84 64 74 57 64 64 68 52 58 45 70 45Z' },
+  { name: 'Lily', d: 'M50 5C62 20 66 32 58 56H66C62 40 72 28 84 32C94 36 92 52 80 52C86 60 76 66 64 64H60C61 76 66 84 72 90C62 90 54 86 50 78C46 86 38 90 28 90C34 84 39 76 40 64H36C24 66 14 60 20 52C8 52 6 36 16 32C28 28 38 40 34 56H42C34 32 38 20 50 5Z' },
+  { name: 'Key', d: 'M50 6A19 19 0 0 1 56 43V94H46V88H34V78H46V72H36V62H46V43A19 19 0 0 1 50 6ZM50 16A9 9 0 1 0 50 34A9 9 0 1 0 50 16Z' },
+  { name: 'Sun', d: 'M50 28A22 22 0 1 1 50 72A22 22 0 1 1 50 28ZM45 22 50 3 55 22ZM45 78 50 97 55 78ZM22 45 3 50 22 55ZM78 45 97 50 78 55ZM27 34 17 17 34 27ZM66 27 83 17 73 34ZM73 66 83 83 66 73ZM34 73 17 83 27 66Z' },
+  { name: 'Anchor', d: 'M50 5A12 12 0 0 1 55 28V36H72V45H55V80C68 78 76 70 78 60L70 62 82 46 94 60 87 59C84 80 68 92 50 95C32 92 16 80 13 59L6 60 18 46 30 62 22 60C24 70 32 78 45 80V45H28V36H45V28A12 12 0 0 1 50 5ZM50 12A5 5 0 1 0 50 22A5 5 0 1 0 50 12Z' },
+  { name: 'Oak', d: 'M50 5C62 5 68 13 67 21C80 20 88 30 83 40C93 46 90 62 77 62C72 70 60 70 55 65V82L68 94H32L45 82V65C40 70 28 70 23 62C10 62 7 46 17 40C12 30 20 20 33 21C32 13 38 5 50 5Z' },
+  { name: 'Axe', d: 'M46 5H56V20C68 10 82 12 92 22C84 34 84 46 92 58C82 68 68 70 56 60V95H46V60C36 64 26 60 20 52L34 40 20 28C26 20 36 16 46 20Z' },
+];
+export const shieldPath = 'M4 4H96V52C96 82 74 104 50 114C26 104 4 82 4 52Z';
+
+export function shieldSVG(color, emblem, size = 40) {
+  const c = /^#[0-9a-f]{6}$/i.test(color) ? color : '#555555';
+  const e = EMBLEMS[emblem] || EMBLEMS[0];
+  return `<svg viewBox="0 0 100 118" width="${size}" height="${size * 1.18}" aria-hidden="true"><path d="${shieldPath}" fill="${c}" stroke="#efe6d2" stroke-width="4"/><path d="M50 4H96V52C96 82 74 104 50 114Z" fill="#000" opacity=".16"/><g transform="translate(20 20) scale(.6)"><path d="${e.d}" fill="#f3ead6" fill-rule="evenodd"/></g></svg>`;
+}

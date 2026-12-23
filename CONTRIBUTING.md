@@ -1,0 +1,35 @@
+# Adding your idea
+
+Nothing goes into the game until Gabriel approves it, so you cannot break anything by trying.
+
+1. Press **Fork** on GitHub to get your own copy, and work there.
+2. Change something. Play it.
+3. Run `npm test`. If you changed numbers, run `npm run balance` too.
+4. Open a pull request from your copy and say what it adds and why it is fun.
+
+## The easiest start: a random event
+
+Open `content/events.js`, copy an event and change it:
+
+```js
+{
+  id: 'drunk-bishop',
+  when: { season: 'Winter' },
+  title: 'The bishop is on the roof',
+  text: 'He is singing. He has your best wine.',
+  options: [
+    { label: 'Join him', effects: { clergy: 10, dread: -3 }, result: 'You remember very little of it.' },
+    { label: 'Leave him up there', effects: { clergy: -12 }, risk: { chance: 0.3, effects: { honour: -6 }, result: 'He fell.' }, result: 'He came down at dawn, furious.' },
+  ],
+}
+```
+
+The top of that file lists every condition and effect you can use.
+
+## House rules
+
+- It stays realistic. No magic.
+- Dark is fine. Every cruel choice should cost something.
+- Betrayal must have a reason and a warning sign. Never pure luck.
+- Players never see hidden numbers such as loyalty.
+- Anything secret must be filtered in `engine/view.js`. The big screen must never receive it.

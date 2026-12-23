@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>The Empty Throne</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/table/style.css">
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+</head>
+<body class="lobby">
+<canvas id="view"></canvas>
+<div id="labels"></div>
+
+<section id="lobby">
+  <div class="title">
+    <h1>The Empty Throne</h1>
+    <p>The king is dead and left no heir. Everyone at this table thinks it should be them.</p>
+  </div>
+  <div class="join">
+    <div id="qr"></div>
+    <div>
+      <h2>Join with your phone</h2>
+      <p>Use the same Wi-Fi as this computer, then scan the code or open</p>
+      <p id="url"></p>
+    </div>
+  </div>
+  <div class="table">
+    <h2>At the table</h2>
+    <ul id="seats"></ul>
+    <div class="row"><button id="start" class="main">Begin the game</button><button id="bot">Add a computer lord</button></div>
+    <p id="lobbyNote"></p>
+    <div id="saves"></div>
+  </div>
+</section>
+
+<section id="loading" hidden><p id="loadText"></p><div><i id="loadBar"></i></div></section>
+
+<section id="hud" hidden>
+  <header><h2 id="date"></h2><p id="turn"></p></header>
+  <ol id="houses"></ol>
+  <div id="chronicle"></div>
+  <div id="place"></div>
+  <nav><button id="btnView">Whole map</button><button id="btnMenu">Menu</button></nav>
+</section>
+
+<section id="scene-card" hidden></section>
+<dialog id="menu"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="/table/main.js"></script>
+</body>
+</html>
