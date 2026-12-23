@@ -13,14 +13,19 @@ The king is dead and left no heir. Each of you rules a land, dealt at random. Ta
 
 Missing players? Add computer lords in the lobby. No phone? Open `/play` in another browser.
 
-If phones cannot connect, Windows is probably blocking them. Allow Node.js for both private and public networks in Windows Firewall settings, and avoid guest Wi-Fi.
+The host runs the game locally. Use **localhost** for the big screen so the host controls work. On a phone use the address shown by the QR code, ending in `/play`. Enter a name and house, then tap **Sit down**. Each player needs a separate device or browser profile. Reopen the same link in the same browser to reclaim your seat.
 
-The game saves after every move into `saves/`. Saves contain everyone's secrets, so do not peek.
+If the link does not open, check that both devices are on the same trusted network without guest isolation. Compare the address on the table with the PC's Wi-Fi IPv4 address in `ipconfig`. If Windows has multiple adapters, set `$env:LAN_IP` in PowerShell to the PC's desired IPv4 address before running `npm start`. The server uses only addresses assigned to the PC.
 
-## How a turn works
+Use **Menu → Pause** or **Resume** on the big screen. When every human player disconnects the game pauses. Reconnect a phone, then resume from the table. For a new device, use **Menu → Open seat** for that player only. The first person to claim it can see that house's secrets.
 
-- One turn is one season. When everybody has played, the season happens: harvest, marches, battles, sieges, plots.
-- You get **one royal decree** (build, raise soldiers, march, plot, feast, open the granaries, hire mercenaries) and **one private word** with somebody at your court.
+The game saves in `saves/` after moves and timed events. Loaded games start paused. If the table warns that autosaving failed, keep the server running while it retries. Saves contain everyone's secrets.
+
+## How real time works
+
+- All lords play at once. A season lasts 60 seconds. Hold the capital for four full seasons after coronation to win.
+- Royal decrees and private words recharge independently, each 60 seconds after use.
+- Battle plans and council votes have 20-second deadlines. If you miss one, the game uses the default shown on your phone.
 - Taxes, rations, soldiers' pay, trading and treaties are free, at any time.
 - Marching takes a season per territory. Nobody is told, but clues reach the target as you get closer.
 - You never see how loyal anyone is. Watch what they do.

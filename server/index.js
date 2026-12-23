@@ -2,12 +2,14 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { lanAddress } from './lan.js';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
-import { createGame, act, force, kick, COLORS } from '../engine/game.js';
+import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
+import { nextDueAt } from '../engine/time.js';
+import { resumeLegacy, force } from '../engine/legacy.js';
 import { publicView, privateView } from '../engine/view.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,6 +30,12 @@ const MOUNTS = [
 const server = http.createServer((req, res) => {
   let url;
   try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
+  if (url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end('The Empty Throne is reachable. Open /play to join.');
+    return;
+  }
+  if (url === '/play' || url === '/play/') console.log('Player page requested.');
   if (url === '/') url = '/table/index.html';
   if (url === '/play' || url === '/play/') url = '/phone/index.html';
   const [prefix, dir] = MOUNTS.find(([p]) => url.startsWith(p));
@@ -48,11 +56,6 @@ function freshRoom() { return { id: null, state: null, seats: [], startedAt: nul
 const sockets = new Set();
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 
-function lanAddress() {
-  const all = Object.entries(os.networkInterfaces()).flatMap(([name, list]) => list.filter((a) => a.family === 'IPv4' && !a.internal).map((a) => ({ name, ip: a.address })));
-  const score = (a) => (/vethernet|virtual|vmware|wsl|vpn|tailscale|docker|hamachi/i.test(a.name) ? 10 : 0) + (/wi-?fi|wlan/i.test(a.name) ? 0 : 1) + (a.ip.startsWith('192.168.') ? 0 : a.ip.startsWith('169.254.') ? 20 : 1);
-  return all.sort((a, b) => score(a) - score(b))[0]?.ip ?? 'localhost';
-}
 const joinUrl = () => `http://${lanAddress()}:${PORT}/play`;
 
 function listSaves() {
@@ -63,33 +66,130 @@ function listSaves() {
     } catch { return null; }
   }).filter(Boolean).sort((a, b) => b.savedAt - a.savedAt).slice(0, 12);
 }
+// OneDrive and backup tools can briefly lock the destination on Windows.
+let retrySave, saveFailed = false;
 function save() {
-  if (!room.state) return;
+  clearTimeout(retrySave);
+  if (!room.state) return true;
   const file = path.join(SAVES, room.id + '.json');
-  // Write to the side first, so a crash can never leave half a save.
-  fs.writeFileSync(file + '.tmp', JSON.stringify({ id: room.id, savedAt: Date.now(), seats: room.seats, state: room.state }));
-  fs.renameSync(file + '.tmp', file);
+  const previous = saveFailed;
+  try {
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ id: room.id, savedAt: Date.now(), seats: room.seats, state: room.state }));
+    fs.renameSync(file + '.tmp', file);
+    saveFailed = false;
+  } catch (err) {
+    if (!saveFailed) console.error('Autosave unavailable, retrying:', err.code ?? err.name);
+    saveFailed = true;
+    retrySave = setTimeout(save, 2000);
+  }
+  if (previous !== saveFailed) broadcast();
+  return !saveFailed;
+}
+
+function saveBeforeLeaving() {
+  if (!save()) throw new Error('Save failed. Keep this game open while the server retries.');
 }
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 const seatInfo = () => room.seats.map((s, i) => ({ i, name: s.name, house: s.house, color: s.color, emblem: s.emblem, bot: s.bot, open: !!s.open, online: s.bot || [...sockets].some((w) => w.seat === i) }));
 
-function push(ws) {
-  const base = { t: 'state', seats: seatInfo(), started: !!room.state, pub: room.state && publicView(room.state) };
-  if (ws.role === 'table') send(ws, { ...base, saves: room.state ? undefined : listSaves(), host: ws.local });
-  else send(ws, { ...base, seat: ws.seat ?? null, me: room.state && ws.seat != null ? privateView(room.state, ws.seat) : null });
+let generation = crypto.randomUUID();
+let wake, lastTick = 0, lastWall = 0, checkpoint = 0;
+const monotonic = () => Math.floor(performance.now());
+const running = () => room.state?.phase === 'live' && !room.state.paused;
+const attended = () => [...sockets].some(w => w.seat != null && !room.seats[w.seat]?.bot);
+
+function nextWake(S) {
+  let next = nextDueAt(S);
+  for (const p of S.players) {
+    if (p.decreeAt > S.now) next = Math.min(next, p.decreeAt);
+    if (p.wordAt > S.now) next = Math.min(next, p.wordAt);
+  }
+  return next;
+}
+
+function schedule() {
+  clearTimeout(wake);
+  if (!running()) return;
+  const delay = Math.min(5000, nextWake(room.state) - room.state.now);
+  wake = setTimeout(tick, Math.max(1, lastTick + delay - monotonic()));
+}
+
+function resetClock() {
+  lastTick = checkpoint = monotonic();
+  lastWall = Date.now();
+  schedule();
+}
+
+function pause(reason) {
+  if (!running()) return;
+  room.state.paused = true;
+  room.state.pauseReason = reason;
+  clearTimeout(wake);
+  save();
+}
+
+function tick() {
+  if (!running()) return;
+  const now = monotonic(), wall = Date.now();
+  if (now - lastTick > 15000 || wall - lastWall > 15000) {
+    pause('Computer was asleep');
+    broadcast();
+    return;
+  }
+  const elapsed = now - lastTick;
+  lastTick = now;
+  lastWall = wall;
+  const target = room.state.now + elapsed;
+  const wakeDue = nextWake(room.state) <= target;
+  // Keep a checkpoint only when resolving events. A failed deadline must not
+  // kill the listener or repeatedly schedule itself at zero delay.
+  const checkpointState = nextDueAt(room.state) <= target ? structuredClone(room.state) : null;
+  let changed;
+  try {
+    changed = advanceTo(room.state, target);
+  } catch (error) {
+    if (checkpointState) room.state = checkpointState;
+    console.error('Simulation paused at game time', room.state.now, error.stack);
+    pause('Simulation error. Check the server window');
+    broadcast();
+    return;
+  }
+  if (changed || now - checkpoint >= 5000) save();
+  if (changed || wakeDue) broadcast();
+  if (now - checkpoint >= 5000) {
+    checkpoint = now;
+    for (const ws of sockets) send(ws, { t: 'clock', generation, now: room.state.now });
+  }
+  schedule();
+}
+
+function push(ws, forceUpdate = false) {
+  const base = { t: 'state', generation, seats: seatInfo(), started: !!room.state, pub: room.state && publicView(room.state) };
+  const msg = ws.role === 'table'
+    ? { ...base, saves: room.state ? undefined : listSaves(), host: ws.local, saveFailed }
+    : { ...base, seat: ws.seat ?? null, me: room.state && ws.seat != null ? privateView(room.state, ws.seat) : null };
+  // Suppress unchanged projections, including when another house acts in secret.
+  const key = JSON.stringify(msg, (k, v) => k === 'now' ? undefined : v);
+  if (forceUpdate || ws.last !== key) send(ws, msg);
+  ws.last = key;
 }
 const broadcast = () => { for (const w of sockets) push(w); };
 
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 
 const HANDLERS = {
+  ping(ws) { send(ws, { t: 'pong' }); },
+  sync(ws) { push(ws, true); },
   async hello(ws, m) {
+    ws.last = null;
     if (m.role === 'table') {
       ws.role = 'table';
-      send(ws, { t: 'join', url: joinUrl(), qr: await QRCode.toString(joinUrl(), { type: 'svg', margin: 0, color: { dark: '#2a1a0e', light: '#0000' } }) });
+      const url = joinUrl();
+      send(ws, { t: 'join', url, qr: await QRCode.toString(url, { type: 'svg', margin: 0, color: { dark: '#2a1a0e', light: '#0000' } }) });
     } else {
       ws.role = 'phone';
+      console.log('Player connection established.');
       const i = typeof m.token === 'string' ? room.seats.findIndex((s) => s.token === m.token) : -1;
       if (i >= 0) ws.seat = i;
     }
@@ -101,7 +201,7 @@ const HANDLERS = {
     const token = crypto.randomUUID();
     if (room.state) {
       const s = room.seats[m.seat];
-      if (!s?.open) throw new Error('Ask the host to open that seat first.');
+      if (!Number.isInteger(m.seat) || !s?.open) throw new Error('Ask the host to open that seat first.');
       s.token = token; s.open = false; ws.seat = m.seat;
       send(ws, { t: 'token', token });
       save(); broadcast();
@@ -127,16 +227,27 @@ const HANDLERS = {
   },
   act(ws, m) {
     if (!room.state || ws.seat == null) throw new Error('You are not at the table.');
-    const before = room.state.turn;
-    act(room.state, ws.seat, m.a);
+    if (m.generation !== generation) throw new Error('Game changed. Refresh your phone.');
+    if (typeof m.client !== 'string' || m.client.length > 64 || !Number.isSafeInteger(m.n) || m.n < 1) throw new Error('Refresh your phone.');
+    const S = room.state, pid = ws.seat;
+    const id = pid + '/' + m.client + '/' + m.n;
+    if (room.seen.has(id)) return send(ws, { t: 'ok', n: m.n });
+    const now = monotonic();
+    if (!ws.window || now - ws.window >= 1000) { ws.window = now; ws.count = 0; }
+    if (++ws.count > 16) throw new Error('Too many orders at once.');
+    act(S, pid, m.a);
+    room.seen.add(id);
+    if (S.v === 2) S.commands.push({ id, seq: S.commands.length + 1, at: S.now, pid, a: m.a });
+    save();
     send(ws, { t: 'ok', n: m.n });
-    if (m.a?.type === 'end' || m.a?.type === 'answer' || room.state.turn !== before) save(); else saveSoon();
     broadcast();
+    schedule();
   },
   host(ws, m) {
     if (ws.role !== 'table' || !ws.local) throw new Error('Only the main computer can do that.');
     const f = Object.hasOwn(HOST, m.what) ? HOST[m.what] : null;
     if (!f) throw new Error('Unknown command.');
+    if (room.state && m.generation !== generation) throw new Error('This game has changed.');
     f(m);
     broadcast();
   },
@@ -162,14 +273,25 @@ const HOST = {
     if (room.seats.every((s) => s.bot)) throw new Error('At least one person has to join.');
     room.state = createGame({ seed: crypto.randomInt(1, 2 ** 31 - 1), players: room.seats });
     room.id = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
-    kick(room.state);
+    generation = crypto.randomUUID();
+    room.seen = new Set();
+    if (!attended()) pause('Waiting for the players');
+    resetClock();
     save();
   },
   load({ id }) {
     if (!/^[a-z0-9-]+$/.test(String(id))) throw new Error('No such save.');
-    save();
+    saveBeforeLeaving();
     const s = JSON.parse(fs.readFileSync(path.join(SAVES, id + '.json'), 'utf8'));
-    room = { id: s.id, state: s.state, seats: s.seats };
+    if (![1, 2].includes(s.state?.v) || s.id !== id) throw new Error('Unsupported save format.');
+    const legacy = s.state.v === 1;
+    if (legacy) resumeLegacy(s.state);
+    if (s.state.v === 2) { s.state.paused = true; s.state.pauseReason = 'Save loaded'; }
+    room = { id: legacy ? id + '-' + crypto.randomBytes(3).toString('hex') : id,
+      state: s.state, seats: s.seats, seen: new Set() };
+    generation = crypto.randomUUID();
+    resetClock();
+    if (legacy) save();
     for (const w of sockets) { w.seat = null; send(w, { t: 'rejoin' }); }
   },
   openSeat({ seat }) {
@@ -177,15 +299,22 @@ const HOST = {
     if (!s || s.bot) return;
     s.open = true; s.token = null;
     for (const w of sockets) if (w.seat === seat) w.seat = null;
+    if (!attended()) pause('All players away');
     save();
   },
-  force() { if (room.state) { force(room.state); save(); } },
+  pause() { pause('Host paused'); },
+  resume() {
+    if (!room.state?.paused || room.state.phase !== 'live') return;
+    if (!attended()) throw new Error('Reconnect a player first.');
+    room.state.paused = false;
+    delete room.state.pauseReason;
+    resetClock();
+    save();
+  },
+  force() { if (room.state?.v === 1) { force(room.state); save(); } },
   save() { save(); },
-  quit() { save(); room = freshRoom(); for (const w of sockets) w.seat = null; },
+  quit() { saveBeforeLeaving(); room = freshRoom(); generation = crypto.randomUUID(); resetClock(); for (const w of sockets) w.seat = null; },
 };
-
-let pending = null;
-function saveSoon() { pending ??= setTimeout(() => { pending = null; save(); }, 1500); }
 
 const wss = new WebSocketServer({
   server, maxPayload: 16 * 1024,
@@ -196,11 +325,12 @@ wss.on('connection', (ws, req) => {
   ws.local = isLocal(req); ws.seat = null; ws.alive = true;
   sockets.add(ws);
   ws.on('pong', () => { ws.alive = true; });
-  ws.on('close', () => { sockets.delete(ws); broadcast(); });
+  ws.on('close', () => { tick(); sockets.delete(ws); if (!attended()) pause('All players away'); broadcast(); });
   ws.on('error', () => {});
   ws.on('message', async (raw) => {
     let m;
     try {
+      tick();
       m = JSON.parse(raw);
       if (!m || !Object.hasOwn(HANDLERS, m.t)) return;
       await HANDLERS[m.t](ws, m);
@@ -211,12 +341,18 @@ wss.on('connection', (ws, req) => {
   });
 });
 setInterval(() => { for (const w of sockets) { if (!w.alive) { w.terminate(); continue; } w.alive = false; w.ping(); } }, 15000);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { save(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { tick(); save(); process.exit(0); });
 
+// ws forwards the HTTP server's listen errors before later HTTP listeners run.
+wss.on('error', e => {
+  if (server.listening) console.error('WebSocket server error:', e);
+});
 server.on('error', (e) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. The game may already be running: http://localhost:${PORT}` : e);
   process.exit(1);
 });
-server.listen(PORT, () => {
+// Dual-stack wildcard accepts localhost (host controls) and LAN players.
+server.listen({ port: PORT, ipv6Only: false }, () => {
+  if (joinUrl().includes('://localhost:')) console.warn('No LAN address found. Connect to Wi-Fi and refresh the table.');
   console.log(`\n  The Empty Throne\n\n  Big screen:  http://localhost:${PORT}\n  Phones:      ${joinUrl()}   (same Wi-Fi)\n`);
 });

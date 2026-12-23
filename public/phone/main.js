@@ -1,3 +1,6 @@
+import { connectGame } from '/connection.js';
+import { syncClock, timer, freezeClock } from '/clock.js';
+const client = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 // The private screen. Shows one lord's secrets and sends their orders.
 import { EMBLEMS, shieldSVG } from '/shared/emblems.js';
 import { SEASONS, GOODS, findPath } from '/shared/world.js';
@@ -10,30 +13,61 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const COLORS = ['#a8232b', '#2456a6', '#d19a1c', '#2f7a4a', '#6d3b8c'];
 const KEY = 'empty-throne-seat';
-const store = { get: () => { try { return localStorage.getItem(KEY); } catch { return null; } }, set: (v) => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch { /* private browsing */ } } };
+// Keep the token in memory too, for phones that block browser storage.
+let seatToken;
+const store = {
+  get() {
+    if (seatToken !== undefined) return seatToken;
+    try { return localStorage.getItem(KEY); } catch { return null; }
+  },
+  set(value) {
+    seatToken = value;
+    try { if (value) localStorage.setItem(KEY, value); else localStorage.removeItem(KEY); }
+    catch { /* Still reconnect during this page's lifetime. */ }
+  },
+};
 
-let ws, S = null, tab = 'rule', seq = 0, online = false, seenInbox = 0, wasMine = false, sheetFn = null;
+let S = null, tab = 'rule', seq = 0, online = false, seenInbox = 0, wasMine = false, sheetFn = null;
 const waiting = new Map();
 const form = { name: '', house: '', color: null, emblem: Math.floor(Math.random() * EMBLEMS.length) };
 
-function connect() {
-  ws = new WebSocket(`ws://${location.host}`);
-  ws.onopen = () => { online = true; ws.send(JSON.stringify({ t: 'hello', role: 'phone', token: store.get() })); };
-  ws.onclose = () => { online = false; draw(); setTimeout(connect, 900); };
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m.t === 'token') store.set(m.token);
-    if (m.t === 'rejoin') ws.send(JSON.stringify({ t: 'hello', role: 'phone', token: store.get() }));
-    if (m.t === 'ok') { waiting.get(m.n)?.(true); waiting.delete(m.n); }
-    if (m.t === 'error') { toast(m.text); waiting.get(m.n)?.(false); waiting.delete(m.n); }
-    if (m.t === 'state') { S = m; draw(); }
-  };
+const hello = () => ({ t: 'hello', role: 'phone', token: store.get() });
+function disconnected() {
+  for (const resolve of waiting.values()) resolve(false);
+  waiting.clear();
+  online = false;
+  freezeClock();
+  draw();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && ws.readyState > 1) connect(); });
+function receive(m) {
+  if (m.t === 'token') store.set(m.token);
+  if (m.t === 'rejoin') send(hello());
+  if (m.t === 'ok') { waiting.get(m.n)?.(true); waiting.delete(m.n); }
+  if (m.t === 'error') { toast(m.text); waiting.get(m.n)?.(false); waiting.delete(m.n); }
+  if (m.t === 'clock' && m.generation === S?.generation) syncClock(S.pub, m.now);
+  if (m.t === 'state') {
+    if (m.generation !== S?.generation || m.seat !== S?.seat) {
+      closeSheet();
+      tab = 'rule';
+      seenInbox = 0;
+    }
+    online = true;
+    S = m;
+    syncClock(m.pub);
+    draw();
+  }
+}
+
+function submit(message) {
+  if (send(message)) return true;
+  toast('Reconnecting to the game…');
+  return false;
+}
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 3400); }
 function act(a) {
-  if (ws.readyState !== 1) { toast('Reconnecting. Try again in a moment.'); return Promise.resolve(false); }
-  const n = ++seq; ws.send(JSON.stringify({ t: 'act', n, a })); return new Promise((r) => waiting.set(n, r));
+  const n = ++seq;
+  if (!submit({ t: 'act', client, generation: S.generation, n, a })) return Promise.resolve(false);
+  return new Promise(r => waiting.set(n, r));
 }
 async function order(a, msg) { const ok = await act(a); if (ok) { closeSheet(); if (msg) toast(msg); } return ok; }
 
@@ -60,8 +94,8 @@ function draw() {
   document.documentElement.style.setProperty('--house', player(me().me).color);
   const m = me(), p = player(m.me), urgent = m.prompts.length + m.offers.filter((o) => o.to === m.me).length;
   const fresh = m.inbox.filter((i) => i.id > seenInbox).length;
-  if (m.myTurn && !wasMine && navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 120]);
-  wasMine = m.myTurn;
+  if (m.canOrder && !m.decree && !wasMine && navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 120]);
+  wasMine = m.canOrder && !m.decree;
   const tabs = { rule: 'Rule', court: 'Court', war: 'War', lords: 'Lords', news: 'Letters' };
   $('app').innerHTML = `<header class="top"><div class="who">${shieldSVG(p.color, p.emblem, 38)}<div><h1>House ${esc(p.house)}</h1><p>${online ? `${SEASONS[pub().season]}, year ${pub().year}` : 'Reconnecting'}</p></div></div>
     <div class="res">${GOODS.map((g) => `<div class="${m.res[g] < (g === 'grain' ? 60 : g === 'gold' ? 30 : 5) ? 'low' : ''}"><b>${m.res[g]}</b>${cap(g)}</div>`).join('')}</div></header>
@@ -86,7 +120,7 @@ function drawJoin() {
     <div><h3>Colour</h3><div class="pick" id="fCol"></div></div><div><h3>Emblem</h3><div class="pick" id="fEmb"></div></div>
     <button class="main">Sit down</button></form>`;
   $('fName').oninput = (e) => { form.name = e.target.value; }; $('fHouse').oninput = (e) => { form.house = e.target.value; };
-  document.querySelector('form').onsubmit = (e) => { e.preventDefault(); ws.send(JSON.stringify({ t: 'join', ...form })); };
+  document.querySelector('form').onsubmit = (e) => { e.preventDefault(); submit({ t: 'join', ...form }); };
   updateJoin();
 }
 function updateJoin() {
@@ -100,21 +134,23 @@ function updateJoin() {
 function turnBar() {
   const m = me();
   if (pub().phase === 'over') return `<div class="turnbar mine"><div><h2>${house(pub().winner)} rules the realm</h2></div></div>`;
-  if (m.myTurn) return `<div class="turnbar mine"><div><h2>Your turn</h2><p>${m.decree ? 'Decree given' : 'One royal decree'}, ${m.word ? 'word spoken' : 'one private word'}</p></div>${btn('end', 'End turn')}</div>`;
-  if (m.prompts.some((q) => q.blocking)) return '<div class="turnbar"><div><h2>Everyone is waiting for you</h2></div></div>';
-  const a = pub().active;
-  return `<div class="turnbar"><div><h2>${a != null ? `${esc(player(a).name)} is deciding` : 'The season turns'}</h2><p class="dim">You can still trade, govern and answer letters.</p></div></div>`;
+  if (pub().legacy) return `<div class="turnbar"><h2>Finish saved season</h2>${m.canOrder ? btn('end', 'End turn') : 'Waiting for orders'}</div>`;
+  const heading = pub().paused ? 'Paused · Host can resume in Menu' : SEASONS[pub().season] + ' · ' + timer(pub().nextSeason);
+  const ready = (spent, at) => spent ? timer(at) : 'ready';
+  return `<div class="turnbar ${m.canOrder && !m.decree ? 'mine' : ''}"><div><h2>${heading}</h2>
+    <p>Decree ${ready(m.decree, m.decreeAt)} · Word ${ready(m.word, m.wordAt)}</p>
+    ${pub().throne.king != null ? `<p>Crown victory in ${timer(pub().throne.winAt)}</p>` : ''}</div></div>`;
 }
-const promptCard = (q) => `<div class="ask ${q.kind === 'battle' ? 'battle' : ''}"><h2>${esc(q.title)}</h2><p>${esc(q.text)}</p>${q.options.map((o) => btn('answer', `${esc(o.label)}${o.hint ? `<small>${esc(o.hint)}</small>` : ''}`, '', `data-id="${q.id}" data-opt="${esc(o.id)}"`)).join('')}</div>`;
+const promptCard = (q) => `<div class="ask ${q.kind === 'battle' ? 'battle' : ''}"><h2>${esc(q.title)}</h2><p>${esc(q.text)}</p>${q.due ? `<p>${timer(q.due)} left · Default is “${esc(q.options.find(o => o.id === q.def)?.label)}”</p>` : ''}${q.options.map((o) => btn('answer', `${esc(o.label)}${o.hint ? `<small>${esc(o.hint)}</small>` : ''}`, '', `data-id="${q.id}" data-opt="${esc(o.id)}"`)).join('')}</div>`;
 const seg = (key, list, cur) => `<div class="seg">${list.map((x, i) => `<button data-a="gov" data-k="${key}" data-v="${i}" aria-pressed="${i === cur}">${x.label}</button>`).join('')}</div>`;
 
 const PAGES = {
   rule() {
-    const m = me(), l = m.last, off = !m.myTurn || m.decree;
+    const m = me(), l = m.last, off = !m.canOrder || m.decree;
     const home = m.lands.find((v) => v.id === m.home);
     const D = [['build', 'Build', 'Walls, farms, markets and more'], ['raise', 'Raise soldiers', 'Farmers become an army'], ['march', 'March', 'Secret until it is too late'], ['plot', 'Plot', 'Spies, poison and fire'], ['feast', 'Hold a feast', '60 gold, 25 grain. Nobles and court love you'], ['pardon', 'Open the granaries', '40 gold, 30 grain. Calms your people'], ['hire', 'Hire mercenaries', 'Fast, costly, and gone if unpaid']];
-    return `<section><h2>Royal decree</h2><div class="grid2">${D.map(([k, t, d]) => `<button class="act" data-a="open" data-s="${k}" ${off ? 'disabled' : ''}><b>${t}</b><span>${d}</span></button>`).join('')}</div></section>
-    <section><h2>Govern</h2><div class="gov"><div><h3>Taxes</h3>${seg('tax', TAX, m.tax)}</div><div><h3>Food for the people</h3>${seg('rations', RATIONS, m.rations)}</div><div><h3>Soldiers' pay</h3>${seg('pay', PAY, m.pay)}</div></div></section>
+    return `<section><h2>Royal decree</h2><p class="dim">Choose one. All decrees share a one-season recharge.</p><div class="grid2">${D.map(([k, t, d]) => `<button class="act" data-a="open" data-s="${k}" ${off ? 'disabled' : ''}><b>${t}</b><span>${d}</span></button>`).join('')}</div></section>
+    <section><h2>Govern</h2><p class="dim">Projected wages and guards cost ${m.projection.wages} gold. Food costs ${m.projection.eaten} grain. Policies count for the time they are in force.</p><div class="gov"><div><h3>Taxes</h3>${seg('tax', TAX, m.tax)}</div><div><h3>Food for the people</h3>${seg('rations', RATIONS, m.rations)}</div><div><h3>Soldiers' pay</h3>${seg('pay', PAY, m.pay)}</div></div></section>
     <section><h2>What they think of you</h2><div class="bars">${['peasants', 'nobles', 'clergy', 'merchants'].map((k) => bar(cap(k), m.ap[k])).join('')}${bar('Honour', m.honour)}${bar('Dread', m.dread, true)}</div></section>
     ${l.gold != null ? `<section><h2>Last season</h2><table><tr><td>Gold earned</td><td>${l.gold}</td></tr><tr><td>Wages and guards</td><td>-${l.wages}</td></tr>${l.owed ? `<tr><td>Tribute and law</td><td>-${l.owed}</td></tr>` : ''}<tr><td>Grain harvested</td><td>${l.grain}</td></tr><tr><td>Grain eaten</td><td>-${l.eaten}</td></tr>${l.spoiled ? `<tr><td>Grain spoiled${m.res.salt < 8 ? ' (no salt)' : ''}</td><td>-${l.spoiled}</td></tr>` : ''}</table></section>` : ''}
     <section><h2>Your lands</h2>${m.lands.map((v) => `<div class="item"><h3>${esc(v.name)}</h3><p>${v.pop.toLocaleString()} people, ${v.garrison} guards${v.resource ? `, ${v.resource}` : ''}</p><div class="bars">${bar('Unrest', v.unrest, true)}</div><p class="dim">${Object.entries(v.b).filter(([, n]) => n).map(([k, n]) => `${BUILDINGS[k].label} ${n}`).join(', ') || 'Nothing built yet'}</p>${v.siege ? siegeDef(v) : ''}</div>`).join('')}</section>
@@ -129,20 +165,20 @@ const PAGES = {
     <section><h2>Your family</h2><div class="people">${A.map(face).join('')}</div></section>
     ${m.captives.length ? `<section><h2>In your dungeon</h2><div class="people">${m.captives.map((n) => `<button class="person" data-a="open" data-s="captive" data-id="${n.id}">${portrait(n)}<div><b>${esc(n.name)}</b><small>${title(n.role)}, ${house(n.court)}</small><em>looks ${n.mood}</em></div></button>`).join('')}</div></section>` : ''}
     <section><h2>Suspicions</h2>${m.mysteries.map((t) => `<div class="item"><h3>${esc(t.text)}</h3>${t.clues.length ? t.clues.map((c) => `<p>${esc(c)}</p>`).join('') : '<p class="dim">No clues yet.</p>'}${t.clues.length > 1 ? btn('open', 'Accuse someone', '', `data-s="accuse" data-id="${t.id}"`) : ''}</div>`).join('') || '<p class="dim">Nothing strange has happened. That you know of.</p>'}
-      <div style="margin-top:12px">${btn('investigate', 'Investigate', '', !m.myTurn || m.word ? 'disabled' : '')}</div></section>
-    <section><h2>Your spies</h2>${spies.map((n) => `<div class="item"><h3>${esc(n.name)}</h3><p>${title(n.role)} to ${house(n.at)}</p></div>`).join('') || '<p class="dim">You have no eyes in other courts.</p>'}${m.plots.map((x) => `<div class="item"><h3>${PLOTS[x.type].label}</h3><p>${house(x.target)}${x.npc ? `, ${esc(personById(x.npc)?.name ?? 'someone')}` : ''}. ${x.left} season${x.left > 1 ? 's' : ''} left${x.frame != null ? `, blaming ${house(x.frame)}` : ''}.</p></div>`).join('')}</section>`;
+      <div style="margin-top:12px">${btn('investigate', 'Investigate', '', !m.canOrder || m.word ? 'disabled' : '')}</div></section>
+    <section><h2>Your spies</h2>${spies.map((n) => `<div class="item"><h3>${esc(n.name)}</h3><p>${title(n.role)} to ${house(n.at)}</p></div>`).join('') || '<p class="dim">You have no eyes in other courts.</p>'}${m.plots.map((x) => `<div class="item"><h3>${PLOTS[x.type].label}</h3><p>${house(x.target)}${x.npc ? `, ${esc(personById(x.npc)?.name ?? 'someone')}` : ''}. ${timer(x.due) || x.left + " seasons"} left${x.frame != null ? `, blaming ${house(x.frame)}` : ''}.</p></div>`).join('')}</section>`;
   },
   war() {
     const m = me();
     return `<section><h2>Your armies</h2>${m.armies.map((a) => {
-      const w = { muster: 'Gathering, ready next season', camp: `Camped at ${esc(prov(a.loc).name)}`, march: `Marching to ${esc(prov(a.target ?? m.home).name)}, ${a.eta} season${a.eta === 1 ? '' : 's'} away`, siege: `Besieging ${esc(prov(a.loc).name)}`, battle: 'In battle' }[a.status];
+      const w = { arrived: 'Waiting outside the battle', muster: `Gathering · ${timer(a.due)}`, camp: `Camped at ${esc(prov(a.loc).name)}`, march: `Marching to ${esc(prov(a.target ?? m.home).name)}, ${timer(a.due) || a.eta + " seasons"} away`, siege: `Besieging ${esc(prov(a.loc).name)}`, battle: 'In battle' }[a.status];
       const g = a.general && personById(a.general);
       return `<div class="item"><h3>${a.men.toLocaleString()} ${a.merc ? 'mercenaries' : 'men'}</h3><p>${w}</p><p class="dim">${a.quality >= 5 ? 'Veterans' : a.quality >= 4 ? 'Well trained' : 'Farmers with spears'}${g ? `, led by ${esc(g.name)}` : ''}${a.lead ? ', and by you in person' : ''}${a.feint != null ? `, flying ${house(a.feint)}'s banners` : ''}</p><div class="bars">${bar('Morale', a.morale)}</div>
-      <div class="row">${a.status === 'camp' ? btn('open', 'March', 'main', `data-s="march" data-id="${a.id}" ${!m.myTurn || m.decree ? 'disabled' : ''}`) : ''}${a.status === 'march' && a.target !== m.home ? btn('recall', 'Turn back', '', `data-id="${a.id}"`) : ''}${a.status === 'camp' && a.loc !== m.home ? btn('recall', 'Bring home', '', `data-id="${a.id}"`) : ''}${a.status === 'camp' && prov(a.loc).owner === m.me ? btn('disband', 'Send home to farm', '', `data-id="${a.id}"`) : ''}${a.status === 'camp' && prov(a.loc).owner === m.me && !a.merc && a.men > 120 ? btn('garrison', 'Leave 100 as guards', '', `data-id="${a.id}"`) : ''}</div></div>`;
+      <div class="row">${a.status === 'camp' ? btn('open', 'March', 'main', `data-s="march" data-id="${a.id}" ${!m.canOrder || m.decree ? 'disabled' : ''}`) : ''}${a.status === 'march' && a.target !== m.home ? btn('recall', 'Turn back', '', `data-id="${a.id}"`) : ''}${a.status === 'camp' && a.loc !== m.home ? btn('recall', 'Bring home', '', `data-id="${a.id}"`) : ''}${a.status === 'camp' && prov(a.loc).owner === m.me ? btn('disband', 'Send home to farm', '', `data-id="${a.id}"`) : ''}${a.status === 'camp' && prov(a.loc).owner === m.me && !a.merc && a.men > 120 ? btn('garrison', 'Leave 100 as guards', '', `data-id="${a.id}"`) : ''}</div></div>`;
     }).join('') || '<p class="dim">You have no soldiers in the field.</p>'}</section>
-    ${m.sieges.length ? `<section><h2>Your sieges</h2>${m.sieges.map((s) => `<div class="item"><h3>${esc(s.name)}</h3><p>They have food for about ${s.supplies} season${s.supplies === 1 ? '' : 's'}.</p><div class="seg">${[['starve', 'Starve'], ['storm', 'Storm'], ['bribe', 'Bribe'], ['lift', 'Leave']].map(([k, t]) => `<button data-a="siege" data-id="${s.id}" data-v="${k}" aria-pressed="${s.order === k}">${t}</button>`).join('')}</div><p class="dim">A bribe costs 120 gold and works best if someone inside hates their lord. Orders are carried out when the season ends.</p></div>`).join('')}</section>` : ''}
+    ${m.sieges.length ? `<section><h2>Your sieges</h2>${m.sieges.map((s) => `<div class="item"><h3>${esc(s.name)}</h3><p>They have food for about ${s.supplies} season${s.supplies === 1 ? '' : 's'}.</p><div class="seg">${[['starve', 'Starve'], ['storm', 'Storm'], ['bribe', 'Bribe'], ['lift', 'Leave']].map(([k, t]) => `<button data-a="siege" data-id="${s.id}" data-v="${k}" aria-pressed="${s.order === k}">${t}</button>`).join('')}</div><p class="dim">A bribe costs 120 gold and works best if someone inside hates their lord. Next order in ${timer(s.due)}.</p></div>`).join('')}</section>` : ''}
     <section><h2>Under siege</h2>${m.lands.filter((v) => v.siege).map((v) => `<div class="item"><h3>${esc(v.name)}</h3>${siegeDef(v)}</div>`).join('') || '<p class="dim">Your walls are quiet.</p>'}</section>
-    <section><h2>The capital</h2><p>${pub().throne.king == null ? 'The royal guard still holds Kingsrest. Take it and you will be crowned. Then hold it for four seasons.' : `${house(pub().throne.king)} holds the crown, and has survived ${pub().throne.held} of 4 seasons.`}</p></section>`;
+    <section><h2>The capital</h2><p>${pub().throne.king == null ? 'The royal guard still holds Kingsrest. Take it and you will be crowned. Then hold it for four seasons.' : `${house(pub().throne.king)} holds the crown. ${timer(pub().throne.winAt)} until victory.`}</p></section>`;
   },
   lords() {
     const m = me();
@@ -162,16 +198,16 @@ const PAGES = {
 };
 const bar = (label, v, bad) => `<span>${label}</span><i><u class="${(bad ? v > 60 : v < 32) ? 'bad' : ''}" style="width:${Math.max(2, v)}%"></u></i>`;
 const face = (n) => `<button class="person" data-a="open" data-s="person" data-id="${n.id}">${portrait(n)}<div><b>${esc(n.name)}</b><small>${title(n.role)}, ${n.age}</small>${n.double ? `<span class="tag">Lying to ${house(n.double.by)} for you</span>` : ''}${n.sick ? '<span class="tag">Gravely ill</span>' : ''}${n.hint ? `<em>${esc(n.hint)}</em>` : ''}</div></button>`;
-const siegeDef = (v) => `<p><b>${house(v.siege.by)} is at the gate.</b> Food for ${v.siege.supplies} season${v.siege.supplies === 1 ? '' : 's'}.</p><div class="seg">${[['hold', 'Hold'], ['sally', 'Break out'], ['yield', 'Surrender']].map(([k, t]) => `<button data-a="siege" data-id="${v.id}" data-v="${k}" aria-pressed="${v.siege.order === k}">${t}</button>`).join('')}</div>`;
+const siegeDef = (v) => `<p><b>${house(v.siege.by)} is at the gate.</b> Next order in ${timer(v.siege.due)}. Food for ${v.siege.supplies} season${v.siege.supplies === 1 ? '' : 's'}.</p><div class="seg">${[['hold', 'Hold'], ['sally', 'Break out'], ['yield', 'Surrender']].map(([k, t]) => `<button data-a="siege" data-id="${v.id}" data-v="${k}" aria-pressed="${v.siege.order === k}">${t}</button>`).join('')}</div>`;
 const offerText = (o, a, b) => {
   const g = [cost(o.give), o.npcNames.give && `${esc(o.npcNames.give)}, alive`].filter(Boolean).join(', '), w = [cost(o.want), o.npcNames.want && `${esc(o.npcNames.want)}, alive`].filter(Boolean).join(', ');
-  return `${g ? `<p>${a}: ${g}</p>` : ''}${w ? `<p>${b}: ${w}</p>` : ''}${o.pact ? `<p>And ${{ peace: 'a sworn peace', alliance: 'an alliance', marriage: 'a marriage between your houses' }[o.pact]}</p>` : ''}${o.note ? `<p><em>"${esc(o.note)}"</em></p>` : ''}`;
+  return `${o.expires ? `<p>Expires in ${timer(o.expires)}</p>` : ''}${g ? `<p>${a}: ${g}</p>` : ''}${w ? `<p>${b}: ${w}</p>` : ''}${o.pact ? `<p>And ${{ peace: 'a sworn peace', alliance: 'an alliance', marriage: 'a marriage between your houses' }[o.pact]}</p>` : ''}${o.note ? `<p><em>"${esc(o.note)}"</em></p>` : ''}`;
 };
 function crownBox() {
   const T = pub().throne, m = me();
   if (T.king == null) return '';
   if (T.king !== m.me) { const defy = T.defy.includes(m.me); return `<section><h2>The crown</h2><p class="dim">${defy ? 'You defy the king and pay nothing.' : 'You kneel, and pay tribute every season.'}</p>${btn('kneel', defy ? 'Kneel' : 'Defy the king', '', `data-v="${defy ? '' : '1'}"`)}</section>`; }
-  return `<section><h2>You wear the crown</h2><p>Hold Kingsrest until four seasons have passed. ${T.held} so far.</p><h3>Tribute</h3><div class="seg">${['Light', 'Fair', 'Harsh'].map((t, i) => `<button data-a="tribute" data-v="${i}" aria-pressed="${T.tribute === i}">${t}</button>`).join('')}</div><h3 style="margin-top:12px">Declare a traitor</h3><div class="row">${pub().players.filter((p) => p.id !== m.me).map((p) => `<button data-a="traitor" data-v="${p.id}" aria-pressed="${T.traitor === p.id}" class="${T.traitor === p.id ? 'main' : ''}">${esc(p.house)}</button>`).join('')}</div></section>`;
+  return `<section><h2>You wear the crown</h2><p>Hold Kingsrest until four seasons have passed. ${timer(T.winAt)} remaining.</p><h3>Tribute</h3><div class="seg">${['Light', 'Fair', 'Harsh'].map((t, i) => `<button data-a="tribute" data-v="${i}" aria-pressed="${T.tribute === i}">${t}</button>`).join('')}</div><h3 style="margin-top:12px">Declare a traitor</h3><div class="row">${pub().players.filter((p) => p.id !== m.me).map((p) => `<button data-a="traitor" data-v="${p.id}" aria-pressed="${T.traitor === p.id}" class="${T.traitor === p.id ? 'main' : ''}">${esc(p.house)}</button>`).join('')}</div></section>`;
 }
 
 // ---------------------------------------------------------------- sheets
@@ -198,7 +234,7 @@ const SHEETS = {
     const v = m.lands.find((x) => x.id === Number(F.prov)) ?? m.lands[0];
     const max = Math.max(0, Math.min(v.levy, Math.floor(m.res.gold / 0.045), Math.floor(m.res.iron / 0.008)));
     F.men = Math.min(F.men ?? Math.round(max * 0.6), max);
-    return `<h2>Raise soldiers</h2><p class="dim">Every soldier is a farmer who is not farming. They will be ready next season.</p>${m.lands.length > 1 ? `<select id="sProv" data-k="prov" aria-label="Where">${m.lands.map((x) => `<option value="${x.id}" ${x.id === v.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
+    return `<h2>Raise soldiers</h2><p class="dim">Every soldier is a farmer who is not farming. They will be ready in one full season.</p>${m.lands.length > 1 ? `<select id="sProv" data-k="prov" aria-label="Where">${m.lands.map((x) => `<option value="${x.id}" ${x.id === v.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
       ${max < 50 ? '<p>There are not enough men, gold or iron here.</p>' : `<h3 id="menOut">${F.men} men, ${Math.ceil(F.men * 0.045)} gold, ${Math.ceil(F.men * 0.008)} iron</h3><input id="sMen" type="range" min="50" max="${max}" value="${F.men}" aria-label="Number of men">${btn('raise', 'Call them up', 'main', `data-id="${v.id}"`)}`}<p class="dim">With 8 horses in your stables, they fight better.</p>`;
   },
   hire() {
@@ -207,7 +243,7 @@ const SHEETS = {
   },
   march() {
     const m = me(), A = m.armies.filter((a) => a.status === 'camp');
-    if (!A.length) return '<h2>March</h2><p>You have no army ready to march. Raise soldiers first, and they will be ready next season.</p>';
+    if (!A.length) return '<h2>March</h2><p>You have no army ready to march. Raise soldiers first, and they will be ready in one full season.</p>';
     F.army ??= F.id ?? A[0].id;
     const a = A.find((x) => x.id === Number(F.army)) ?? A[0];
     const dest = pub().provinces.filter((v) => v.id !== a.loc).map((v) => ({ v, d: findPath(pub().provinces, a.loc, v.id)?.length ?? 99 })).filter((x) => x.d < 9).sort((x, y) => x.d - y.d);
@@ -236,16 +272,16 @@ const SHEETS = {
   },
   person() {
     const m = me(), n = m.court.find((x) => x.id === Number(F.id)); if (!n) return '<p>They are no longer at your court.</p>';
-    const can = m.myTurn && !m.word, fam = ['ruler', 'spouse', 'heir'].includes(n.role), here = n.captiveOf == null;
+    const can = m.canOrder && !m.word, fam = ['ruler', 'spouse', 'heir'].includes(n.role), here = n.captiveOf == null;
     return `<div class="big">${portrait(n)}<div><h2>${esc(n.name)}</h2><p class="dim">${title(n.role)}, ${n.age} years old</p><p>${cap(n.traits.join(' and '))}${ROLES[n.role] ? `. ${cap(n.skill)} at the job` : ''}.</p></div></div>
       ${n.hint ? `<p><em>${esc(n.name.split(' ')[0])} ${esc(n.hint)}, and ${esc(WANTS[n.want].text)}.</em></p>` : '<p>This is you.</p>'}${n.secret ? `<p>You have learned that ${esc(n.name.split(' ')[0])} ${esc(n.secret)}.</p>` : ''}
       ${n.memory.length ? `<h3>They remember</h3>${n.memory.map((x) => `<p class="dim">${SEASONS[x.turn % 4]}, year ${1 + Math.floor(x.turn / 4)}: ${esc(x.text)}</p>`).join('')}` : ''}
       ${n.double ? `<h3>What should they tell ${house(n.double.by)}?</h3><div class="seg">${[['weak', 'We are weak'], ['strong', 'We are strong']].map(([k, t]) => `<button data-a="lie" data-id="${n.id}" data-v="${k}" aria-pressed="${n.double.lie === k}">${t}</button>`).join('')}</div>` : ''}
-      ${n.role === 'ruler' || !here ? '' : `<h3>One private word</h3>${can ? '' : `<p class="dim">${m.myTurn ? 'You have already spoken to someone this season.' : 'Wait for your turn.'}</p>`}<div class="grid2">${[['gift', 'Give a gift', '25 gold'], ['praise', 'Praise them', 'In front of everyone'], ['threaten', 'Threaten them', 'Fear works, for a while'], ...(fam ? [] : [['dismiss', 'Send them away', 'Someone new will come']]), ['hang', 'Hang them', 'Everyone will watch']].map(([k, t, d]) => `<button class="act" data-a="word" data-v="${k}" data-id="${n.id}" ${can ? '' : 'disabled'}><b>${t}</b><span>${d}</span></button>`).join('')}</div>`}`;
+      ${n.role === 'ruler' || !here ? '' : `<h3>One private word</h3>${can ? '' : `<p class="dim">${m.canOrder ? 'Your private word is recharging.' : 'Orders are on hold.'}</p>`}<div class="grid2">${[['gift', 'Give a gift', '25 gold'], ['praise', 'Praise them', 'In front of everyone'], ['threaten', 'Threaten them', 'Fear works, for a while'], ...(fam ? [] : [['dismiss', 'Send them away', 'Someone new will come']]), ['hang', 'Hang them', 'Everyone will watch']].map(([k, t, d]) => `<button class="act" data-a="word" data-v="${k}" data-id="${n.id}" ${can ? '' : 'disabled'}><b>${t}</b><span>${d}</span></button>`).join('')}</div>`}`;
   },
   captive() {
     const m = me(), n = m.captives.find((x) => x.id === Number(F.id)); if (!n) return '<p>The cell is empty.</p>';
-    const can = m.myTurn && !m.word, blood = ['ruler', 'spouse', 'heir'].includes(n.role);
+    const can = m.canOrder && !m.word, blood = ['ruler', 'spouse', 'heir'].includes(n.role);
     return `<div class="big">${portrait(n)}<div><h2>${esc(n.name)}</h2><p class="dim">${title(n.role)} of ${house(n.court)}</p><p>${cap(n.traits.join(' and '))}. Looks ${n.mood}.</p></div></div>
       <p>To ransom them, make ${house(n.court)} an offer.</p>${btn('open', 'Name a price', 'main', `data-s="offer" data-id="${n.court}" data-npc="${n.id}"`)}
       ${blood ? '' : `<div class="grid2"><button class="act" data-a="persuade" data-id="${n.id}" ${can ? '' : 'disabled'}><b>Win them over</b><span>Your private word. Takes patience</span></button><button class="act" data-a="persuade" data-v="1" data-id="${n.id}" ${can && m.res.gold >= 30 ? '' : 'disabled'}><b>With gold</b><span>30 gold, and faster</span></button></div>`}
@@ -276,8 +312,8 @@ document.addEventListener('change', (e) => { if (e.target.dataset.k && e.target.
 
 const sure = (q) => window.confirm(q);
 const CLICK = {
-  leave() { store.set(null); ws.send(JSON.stringify({ t: 'leave' })); },
-  seat: (d) => ws.send(JSON.stringify({ t: 'join', seat: Number(d.id) })),
+  leave() { store.set(null); submit({ t: 'leave' }); },
+  seat: (d) => submit({ t: 'join', seat: Number(d.id) }),
   end() { const m = me(); if (m.decree || sure('End your turn without giving a decree?')) act({ type: 'end' }); },
   answer: (d) => act({ type: 'answer', id: Number(d.id), option: d.opt }),
   gov: (d) => act({ type: 'govern', [d.k]: Number(d.v) }),
@@ -285,7 +321,7 @@ const CLICK = {
   close: closeSheet,
   set(d) { const same = String(F[d.k]) === d.v && d.k.endsWith('Npc'); F[d.k] = same ? undefined : d.v; if (d.k === 'target' && F.what) { F.npc = undefined; F.frame = ''; } if (d.k === 'what') F.npc = undefined; sheetFn(); },
   build: (d) => order({ type: 'build', prov: Number(d.id), what: d.v }, 'The builders have started.'),
-  raise: (d) => order({ type: 'raise', prov: Number(d.id), men: F.men }, 'The call goes out. They will be ready next season.'),
+  raise: (d) => order({ type: 'raise', prov: Number(d.id), men: F.men }, 'The call goes out. They will be ready in one full season.'),
   hire: () => order({ type: 'hire', men: F.men }, 'They have taken your gold.'),
   march: (d) => order({ type: 'march', army: Number(d.id), target: Number(F.target), general: F.general ? Number(F.general) : null, lead: !!F.lead, feint: F.feint ? Number(F.feint) : null }, 'They march tonight. Keep your face still.'),
   plot: () => order({ type: 'plot', what: F.what, target: Number(F.target), npc: F.npc ? Number(F.npc) : null, frame: F.frame ? Number(F.frame) : null }, 'It has begun.'),
@@ -298,7 +334,7 @@ const CLICK = {
   accuse: (d) => order({ type: 'accuse', truth: Number(d.id), pid: Number(d.v) }),
   offer: () => order({ type: 'offer', to: Number(F.id), give: F.give, want: F.want, pact: F.pact || null, giveNpc: F.giveNpc ? Number(F.giveNpc) : null, wantNpc: F.wantNpc ? Number(F.wantNpc) : null, note: F.note || '' }, 'Your messenger is on the road.'),
   accept: (d) => act({ type: 'accept', id: Number(d.id) }), refuse: (d) => act({ type: 'refuse', id: Number(d.id) }),
-  recall: (d) => act({ type: 'recall', army: Number(d.id) }), disband: (d) => { if (sure('Send this army home for good?')) act({ type: 'disband', army: Number(d.id) }); },
+  recall: (d) => sure('Turn back from the last border reached? This costs 12 morale.') && act({ type: 'recall', army: Number(d.id) }), disband: (d) => { if (sure('Send this army home for good?')) act({ type: 'disband', army: Number(d.id) }); },
   garrison: (d) => act({ type: 'garrison', army: Number(d.id), men: 100 }),
   siege(d) { if (d.v === 'yield' && !sure('Open the gates and surrender?')) return; act({ type: 'siege', prov: Number(d.id), order: d.v }); },
   rebel() { if (sure('Break your oath?')) act({ type: 'rebel' }); },
@@ -315,4 +351,4 @@ document.addEventListener('click', (e) => {
   if (b.dataset.a) CLICK[b.dataset.a]?.(b.dataset);
 });
 draw();
-connect();
+const send = connectGame(hello, receive, disconnected);

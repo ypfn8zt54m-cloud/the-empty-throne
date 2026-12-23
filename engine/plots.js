@@ -9,9 +9,8 @@ import {
 import { capture } from './war.js';
 
 export function runPlots(S) {
-  for (const x of S.plots) x.left--;
-  const due = S.plots.filter((x) => x.left <= 0);
-  S.plots = S.plots.filter((x) => x.left > 0);
+  const due = S.plots.filter(x => S.v === 1 ? --x.left <= 0 : x.due <= S.now);
+  S.plots = S.plots.filter(x => !due.includes(x));
   for (const x of due) resolve(S, x);
 }
 
@@ -34,7 +33,7 @@ function resolve(S, x) {
   const def = PLOTS[x.type];
   const t = P(S, x.target);
   const n = x.npc ? N(S, x.npc) : null;
-  if (def.needsNpc && (!n || !n.alive || n.court !== x.target || n.captiveOf != null)) {
+  if (def.needsNpc && (!n || !n.alive || n.court !== x.target || n.captiveOf != null || (x.type === 'recruit' && n.agentOf === x.by))) {
     tell(S, x.by, 'plot', `Your plan at ${lordName(S, x.target)} came to nothing. The person you wanted is no longer there.`);
     return;
   }
@@ -174,7 +173,7 @@ export function hint(S, n) {
 
 export function investigate(S, pid) {
   const p = P(S, pid);
-  const open = S.truths.filter((t) => t.victim === pid && !t.closed && t.found < t.clues.length && S.turn - t.turn < 8);
+  const open = S.truths.filter((t) => t.victim === pid && !t.closed && t.found < t.clues.length && (S.v === 1 ? S.turn - t.turn < 8 : t.expires > S.now));
   const spies = atCourt(S, pid).filter((n) => n.agentOf != null && n.agentOf !== pid && !n.double);
   const s = skill(S, pid, 'spymaster');
   const t = open[open.length - 1];

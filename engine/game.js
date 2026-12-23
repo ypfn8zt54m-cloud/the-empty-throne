@@ -1,3 +1,5 @@
+import { startClock, nextDueAt, reaction, DECISION } from './time.js';
+import { endTurn, advance } from './legacy.js';
 // The game itself: setup, player actions and what happens each season.
 import { makeWorld, findPath, SEASONS, GOODS, REGIONS } from '../shared/world.js';
 import { TAX, RATIONS, PAY, BUILDINGS, PLOTS, AMBITIONS, PRICES, THRONE_SEASONS, MAX_LEVY } from '../content/rules.js';
@@ -8,7 +10,7 @@ import {
   lands, atCourt, court, holder, armiesOf, captives, lordName, skill, allied, pactsBetween, addPact,
   makeNpc, fillCourt, killNpc,
 } from './core.js';
-import { makeArmy, army, dropArmy, goHome, moveArmies, askBattle, resolveBattle, runSieges } from './war.js';
+import { makeArmy, army, dropArmy, goHome, moveArmies, finishBattles, runSieges } from './war.js';
 import { runPlots, spyReports, investigate } from './plots.js';
 import { botTurn, botAnswer, botOffer } from './ai.js';
 
@@ -19,8 +21,8 @@ export function createGame({ seed, players }) {
   if (n < 2 || n > 5) throw new Error('The game needs 2 to 5 lords.');
   const w = makeWorld(seed, n);
   const S = {
-    v: 1, seed, n, rng: seed ^ 0x2f6e2b1, ids: 0, turn: 0, season: 0, year: 1, phase: 'turns',
-    order: [], at: 0, queue: [], battles: [], prompts: [], offers: [], pacts: [], plots: [], truths: [],
+    v: 2, seed, n, rng: seed ^ 0x2f6e2b1, ids: 0, turn: 0, season: 0, year: 1, phase: 'live',
+    battles: [], prompts: [], offers: [], pacts: [], plots: [], truths: [],
     log: [], npcs: {}, armies: [], law: null, throne: { king: null, since: null, held: 0, defy: [], traitor: null, tribute: 1 },
     winner: null, players: [], provinces: [],
   };
@@ -44,7 +46,7 @@ export function createGame({ seed, players }) {
       home: home.id, region: home.biome, ruler: null,
       res: { gold: 180, grain: 230, iron: 25, timber: 30, salt: 15, horses: 10 },
       tax: 2, rations: 1, pay: 1, ap: { peasants: 58, nobles: 58, clergy: 58, merchants: 58 },
-      honour: 60, dread: 10, liege: null, inbox: [], decree: false, word: false, wins: 0, lastWar: 0,
+      honour: 60, dread: 10, liege: null, inbox: [], wins: 0, lastWar: 0,
       ambition: { ...goals[i], done: false }, seenTurn: 0, last: {},
     });
   });
@@ -61,8 +63,7 @@ export function createGame({ seed, players }) {
     tell(S, p.id, 'story', `The king is dead and left no heir. You hold ${S.provinces[p.home].name} in ${REGIONS[p.region].label}. ${REGIONS[p.region].strong}. ${REGIONS[p.region].weak}.`);
   }
   log(S, 'story', 'The king is dead, and the throne is empty.', { prov: 0 });
-  S.order = S.players.map((p) => p.id).sort(() => rand(S) - 0.5);
-  startSeason(S, true);
+  startClock(S);
   return S;
 }
 
@@ -82,27 +83,31 @@ export function act(S, pid, a) {
   need(S.winner == null, 'The game is over.');
   const p = P(S, pid);
   need(p && a && typeof a === 'object', 'Unknown player.');
+  need(!S.paused, 'The table is paused.');
+  const legacy = S.v === 1;
   const f = own(FREE, a.type);
-  if (f) { f(S, p, a); advance(S); return; }
-  need(active(S) === pid, 'It is not your turn.');
-  if (a.type === 'end') { endTurn(S); return; }
-  const w = own(WORD, a.type);
-  if (w) {
-    need(!p.word, 'You have already used your private word this season.');
-    w(S, p, a);
-    p.word = true;
+  if (f) {
+    f(S, p, a);
+    if (legacy) advance(S);
     return;
   }
-  const d = own(DECREE, a.type);
-  need(d, 'Unknown action.');
-  need(!p.decree, 'You have already given your decree this season.');
-  d(S, p, a);
-  p.decree = true;
+  if (legacy) {
+    need(active(S) === pid, 'Finish the saved rotation in order.');
+    if (a.type === 'end') return endTurn(S);
+  }
+  const w = own(WORD, a.type);
+  const action = w || own(DECREE, a.type);
+  need(action, 'Unknown action. Refresh your phone.');
+  const key = w ? 'word' : 'decree';
+  need(legacy ? !p[key] : p[key + 'At'] <= S.now, w ? 'Your private word is not ready.' : 'Your decree is not ready.');
+  action(S, p, a);
+  if (legacy) p[key] = true;
+  else p[key + 'At'] = S.now + S.seasonMs;
 }
 
 const other = (S, p, id) => { int(id, 0, S.players.length - 1, 'lord'); need(id !== p.id, 'Pick another lord.'); return P(S, id); };
-const mine = (S, p, id) => { const v = S.provinces[id]; need(v && v.owner === p.id, 'That is not your land.'); return v; };
-const myArmy = (S, p, id) => { const a = army(S, id); need(a && a.owner === p.id, 'That is not your army.'); return a; };
+const mine = (S, p, id) => { const v = S.provinces[id]; need(v && !v.lock && v.owner === p.id, 'That is not your land.'); return v; };
+const myArmy = (S, p, id) => { const a = army(S, id); need(a && !a.lock && a.owner === p.id, 'That is not your army.'); return a; };
 const goods = (o) => {
   const r = {};
   for (const g of GOODS) { const v = o?.[g] ?? 0; int(v, 0, 9999, 'amount'); if (v) r[g] = v; }
@@ -111,19 +116,25 @@ const goods = (o) => {
 const afford = (p, cost) => GOODS.every((g) => p.res[g] >= (cost[g] || 0));
 const pay = (p, cost) => { need(afford(p, cost), 'You cannot afford that.'); for (const g of GOODS) p.res[g] -= cost[g] || 0; };
 
-// Always allowed, even when it is not your turn.
+// Actions with no recharge.
 const FREE = {
   answer(S, p, a) {
     const q = S.prompts.find((x) => x.id === a.id && x.pid === p.id);
     need(q, 'That question has already been answered.');
     const o = q.options.find((x) => x.id === a.option);
     need(o, 'Pick one of the options.');
+    if (S.v === 2 && q.kind === 'event' && o.id !== q.def) {
+      const e = EVENTS.find(x => x.id === q.data.event);
+      need(GOODS.every(g => p.res[g] + (e.options[o.id].effects?.[g] || 0) >= 0), 'You cannot afford that.');
+    }
+    if (q.kind === 'confession' && o.id === 'stop') need(p.res.gold >= 20, 'You need 20 gold.');
     settle(S, q, o.id);
   },
   govern(S, p, a) {
-    if (a.tax != null) p.tax = int(a.tax, 0, 4, 'tax');
-    if (a.rations != null) p.rations = int(a.rations, 0, 2, 'ration');
-    if (a.pay != null) p.pay = int(a.pay, 0, 2, 'pay');
+    const changes = {};
+    for (const k of ['tax', 'rations', 'pay']) if (a[k] != null) changes[k] = int(a[k], 0, k === 'tax' ? 4 : 2, k);
+    if (S.v === 2) accrue(S, p);
+    Object.assign(p, changes);
   },
   offer(S, p, a) {
     const o = other(S, p, a.to);
@@ -136,7 +147,15 @@ const FREE = {
     need(afford(p, give), 'You do not have what you are offering.');
     need(S.offers.filter((x) => x.from === p.id).length < 6, 'You already have six offers waiting.');
     const f = { id: nid(S), from: p.id, to: o.id, give, want, pact, giveNpc: giveNpc?.id ?? null, wantNpc: wantNpc?.id ?? null, note: String(a.note ?? '').slice(0, 140), turn: S.turn };
+    need(S.offers.filter(x => x.from === p.id && x.to === o.id).length < 3, 'Three offers are already waiting with that house.');
     S.offers.push(f);
+    if (S.v === 2) {
+      f.expires = S.now + 3 * S.seasonMs;
+      f.given = giveNpc?.captivity || 0;
+      f.wanted = wantNpc?.captivity || 0;
+      if (o.bot) f.replyAt = reaction(S);
+      return;
+    }
     if (o.bot) botOffer(S, f, { accept: () => FREE.accept(S, o, f), refuse: () => FREE.refuse(S, o, f) });
   },
   accept(S, p, a) {
@@ -148,15 +167,20 @@ const FREE = {
     const gn = f.giveNpc && N(S, f.giveNpc), wn = f.wantNpc && N(S, f.wantNpc);
     need(!gn || (gn.alive && gn.captiveOf === o.id), 'That prisoner is no longer there.');
     need(!wn || (wn.alive && wn.captiveOf === p.id), 'That prisoner is no longer there.');
+    need((gn?.captivity || 0) === (f.given || 0) && (wn?.captivity || 0) === (f.wanted || 0), 'That ransom has expired.');
+    need(!f.pact || !pactsBetween(S, p.id, o.id).some(x => x.type === f.pact), 'That pact already exists.');
     pay(o, f.give); pay(p, f.want);
     for (const g of GOODS) { p.res[g] += f.give[g] || 0; o.res[g] += f.want[g] || 0; }
-    for (const [n, to] of [[gn, p.id], [wn, o.id]]) if (n) { n.captiveOf = n.court === to ? null : to; if (n.captiveOf == null) feel(n, 14, 0); }
+    for (const [n, to] of [[gn, p.id], [wn, o.id]]) if (n) { n.captivity = (n.captivity || 0) + 1; n.captiveOf = n.court === to ? null : to; if (n.captiveOf == null) feel(n, 14, 0); }
     if (f.pact) {
       addPact(S, o.id, p.id, f.pact);
       if (f.pact !== 'peace') log(S, 'pact', f.pact === 'marriage' ? `Houses ${o.house} and ${p.house} are joined by marriage.` : `Houses ${o.house} and ${p.house} have sworn an alliance.`, { pid: o.id });
       else log(S, 'pact', `Houses ${o.house} and ${p.house} have sworn peace.`, { pid: o.id });
     }
-    o.ap.merchants = clamp(o.ap.merchants + 2); p.ap.merchants = clamp(p.ap.merchants + 2);
+    for (const trader of [p, o]) if (trader.tradeSeason !== S.turn) {
+      trader.ap.merchants = clamp(trader.ap.merchants + 2);
+      trader.tradeSeason = S.turn;
+    }
     S.offers = S.offers.filter((x) => x !== f);
     tell(S, o.id, 'deal', `${lordName(S, p.id)} accepted your offer.`);
   },
@@ -188,7 +212,7 @@ const FREE = {
   garrison(S, p, a) {
     const x = myArmy(S, p, a.army);
     const v = S.provinces[x.loc];
-    need(x.status === 'camp' && v.owner === p.id && !x.merc, 'That army cannot do that.');
+    need(!v.lock && x.status === 'camp' && v.owner === p.id && !x.merc, 'That army cannot do that.');
     v.garrison += int(a.men, 1, x.men, 'number of men');
     x.men -= a.men;
     if (x.men < 1) dropArmy(S, x);
@@ -214,6 +238,7 @@ const FREE = {
   },
   crown(S, p, a) {
     need(S.throne.king === p.id, 'You are not the king.');
+    if (a.traitor != null) other(S, p, a.traitor);
     if (a.tribute != null) S.throne.tribute = int(a.tribute, 0, 2, 'tribute');
     if (a.traitor !== undefined) {
       if (a.traitor !== null) { other(S, p, a.traitor); if (S.throne.traitor !== a.traitor) log(S, 'crown', `The king has declared ${lordName(S, a.traitor)} a traitor. Nobody loses honour for attacking them.`, { pid: a.traitor }); }
@@ -222,6 +247,7 @@ const FREE = {
   },
   kneel(S, p, a) {
     need(S.throne.king != null && S.throne.king !== p.id, 'There is no king to answer to.');
+    S.prompts = S.prompts.filter(q => q.kind !== 'kneel' || q.pid !== p.id);
     S.throne.defy = S.throne.defy.filter((x) => x !== p.id);
     if (a.defy) S.throne.defy.push(p.id);
   },
@@ -232,7 +258,7 @@ const FREE = {
     p.liege = null; p.lastWar = S.turn;
   },
   accuse(S, p, a) {
-    const t = S.truths.find((x) => x.id === a.truth && x.victim === p.id && !x.closed);
+    const t = S.truths.find((x) => x.id === a.truth && x.victim === p.id && !x.closed && (S.v === 1 || x.expires > S.now));
     need(t, 'There is nothing to accuse them of.');
     need(t.found >= 2, 'You need more evidence first.');
     const o = other(S, p, a.pid);
@@ -258,7 +284,7 @@ const FREE = {
   },
 };
 
-// One private word per turn: how you treat a single person.
+// Private word: how you treat a single person.
 const WORD = {
   gift(S, p, a) { const n = mineNpc(S, p, a.npc); pay(p, { gold: 25 }); feel(n, WANTS[n.want].gift, -3); remember(S, n, 'you gave them a gift'); },
   praise(S, p, a) { const n = mineNpc(S, p, a.npc); feel(n, WANTS[n.want].praise, -4); remember(S, n, 'you praised them in front of everyone'); },
@@ -305,7 +331,7 @@ const WORD = {
 };
 const mineNpc = (S, p, id) => { const n = N(S, id); need(n?.alive && n.court === p.id && n.captiveOf == null && n.role !== 'ruler', 'They are not at your court.'); return n; };
 
-// One royal decree per turn: the big moves.
+// Royal decree: the big moves.
 const DECREE = {
   build(S, p, a) {
     const v = mine(S, p, a.prov);
@@ -343,6 +369,14 @@ const DECREE = {
     need(v && v.id !== x.loc, 'Pick somewhere else.');
     const path = findPath(S.provinces, x.loc, v.id);
     need(path, 'There is no road there.');
+    if (a.lead) {
+      need(N(S, p.ruler).captiveOf == null, 'You are in a dungeon.');
+      need(!armiesOf(S, p.id).some(y => y.lock && y.lead), 'You are already in battle.');
+    }
+    if (a.feint != null) {
+      other(S, p, a.feint);
+      need(p.res.gold >= 20, 'You cannot afford that.');
+    }
     if (a.general) {
       const g = N(S, a.general);
       need(g?.alive && g.court === p.id && g.captiveOf == null && ['general', 'captain', 'champion'].includes(g.role), 'They cannot lead an army.');
@@ -356,6 +390,7 @@ const DECREE = {
     }
     x.feint = null;
     if (a.feint != null) { const o = other(S, p, a.feint); pay(p, { gold: 20 }); x.feint = o.id; }
+    if (S.v === 2) x.due = S.now + S.seasonMs;
     x.path = path; x.target = v.id; x.status = 'march';
   },
   feast(S, p) {
@@ -378,7 +413,7 @@ const DECREE = {
     let frame = null;
     if (a.frame != null) { frame = other(S, p, a.frame).id; need(frame !== o.id, 'Frame somebody else.'); }
     pay(p, { gold: d.cost + (frame != null ? 30 : 0) });
-    S.plots.push({ id: nid(S), by: p.id, type: a.what, target: o.id, npc, frame, left: d.turns });
+    S.plots.push({ id: nid(S), by: p.id, type: a.what, target: o.id, npc, frame, ...(S.v === 1 ? { left: d.turns } : { due: S.now + d.turns * S.seasonMs }) });
   },
   pardon(S, p) {
     pay(p, { gold: 40, grain: 30 });
@@ -395,51 +430,79 @@ export function levyRoom(S, v) {
   return Math.max(0, Math.min(cap, Math.floor(v.pop * 0.12)));
 }
 
-// ---------------------------------------------------------------- turn flow
-
-function endTurn(S) {
-  S.at++;
-  if (S.at < S.order.length) { runBots(S); return; }
-  S.phase = 'resolve';
-  S.queue = ['economy', 'march', 'battles', 'siege', 'plots', 'people', 'events', 'council', 'season'];
-  advance(S);
-}
-
-function runBots(S) {
-  while (S.phase === 'turns' && P(S, S.order[S.at]).bot && S.winner == null) {
-    const pid = S.order[S.at];
-    botTurn(S, pid, (a) => { try { act(S, pid, a); return true; } catch { return false; } });
-    if (S.phase === 'turns' && S.order[S.at] === pid) endTurn(S);
-  }
-}
-
-// Runs the season one step at a time, and waits whenever players must choose.
-export function advance(S) {
-  for (const q of [...S.prompts]) if (P(S, q.pid).bot) settle(S, q, botAnswer(S, q));
-  while (S.queue.length && S.winner == null) {
-    if (S.prompts.some((q) => q.blocking)) return;
-    const step = S.queue[0];
-    if (step === 'battles' && S.battles.length) {
-      const b = S.battles[0];
-      if (!b.asked) {
-        askBattle(S, b);
-        for (const q of [...S.prompts]) if (P(S, q.pid).bot) settle(S, q, botAnswer(S, q));
-      } else { S.battles.shift(); resolveBattle(S, b); }
-      continue;
+// Resolve all effects at one instant before accepting an order stamped at that time.
+export function advanceTo(S, target) {
+  if (S.phase !== 'live' || S.paused) return false;
+  need(Number.isSafeInteger(target) && target >= S.now, 'Invalid clock time.');
+  let changed = false;
+  for (let due = nextDueAt(S); due <= target; due = nextDueAt(S)) {
+    if (due <= S.now) throw new Error('Unconsumed deadline at ' + due);
+    S.now = due;
+    changed = true;
+    const close = due === S.nextSeason;
+    for (const q of [...S.prompts]) if (q.due <= due) settle(S, q, q.def);
+    S.offers = S.offers.filter(f => f.expires > due);
+    if (close) STEPS.economy(S);
+    moveArmies(S);
+    finishBattles(S);
+    runSieges(S);
+    runPlots(S);
+    if (close) {
+      STEPS.people(S);
+      STEPS.events(S);
+      if (S.bill) STEPS.count(S);
+    } else if (S.season === 3 && !S.bill && due === S.nextSeason - DECISION) STEPS.council(S);
+    checkVictory(S);
+    if (S.winner != null) return true;
+    if (close) {
+      S.turn++;
+      S.season = S.turn % 4;
+      S.year = 1 + Math.floor(S.turn / 4);
+      S.nextSeason += S.seasonMs;
     }
-    S.queue.shift();
-    STEPS[step](S);
-    if (step === 'council') for (const q of [...S.prompts]) if (P(S, q.pid).bot) settle(S, q, botAnswer(S, q));
+    think(S);
+  }
+  S.now = target;
+  return changed;
+}
+
+function think(S) {
+  for (const q of [...S.prompts]) if (q.replyAt <= S.now) {
+    const option = botAnswer(S, q);
+    try { act(S, q.pid, { type: 'answer', id: q.id, option }); }
+    catch (e) { if (e.constructor !== Error) throw e; settle(S, q, q.def); }
+  }
+  for (const f of [...S.offers]) if (f.replyAt <= S.now) {
+    botOffer(S, f, {
+      accept: () => act(S, f.to, { type: 'accept', id: f.id }),
+      refuse: () => act(S, f.to, { type: 'refuse', id: f.id }),
+    });
+  }
+  for (const p of S.players) if (p.thinkAt <= S.now) {
+    botTurn(S, p.id, a => {
+      try { act(S, p.id, a); return true; }
+      catch (e) { if (e.constructor !== Error) throw e; return false; }
+    });
+    p.thinkAt = Math.max(S.now + S.seasonMs / 2, p.decreeAt, p.wordAt);
   }
 }
 
-// The host can move things along when somebody has gone to the toilet.
-export function force(S) {
-  for (const q of S.prompts.filter((x) => x.blocking)) settle(S, q, q.def);
-  if (S.phase === 'turns' && !S.queue.length) endTurn(S); else advance(S);
+export function checkVictory(S) {
+  const T = S.throne;
+  if (T.king == null) return;
+  if (S.provinces[0].owner !== T.king) {
+    S.throne = { king: null, held: 0, defy: [], traitor: null, tribute: 1 };
+    S.prompts = S.prompts.filter(q => q.kind !== 'kneel');
+    return;
+  }
+  T.held = THRONE_SEASONS - Math.ceil((T.winAt - S.now) / S.seasonMs);
+  if (S.now < T.winAt) return;
+  S.winner = T.king;
+  S.phase = 'over';
+  log(S, 'victory', `${N(S, P(S, T.king).ruler).name} of House ${P(S, T.king).house} has held the throne for a full year. The realm has a king.`, { pid: T.king, prov: 0 });
 }
 
-function settle(S, q, option) {
+export function settle(S, q, option) {
   if (!S.prompts.includes(q)) return;
   S.prompts = S.prompts.filter((x) => x !== q);
   const p = P(S, q.pid);
@@ -449,7 +512,7 @@ function settle(S, q, option) {
   else if (q.kind === 'kneel') { S.throne.defy = S.throne.defy.filter((x) => x !== q.pid); if (option === 'defy') S.throne.defy.push(q.pid); }
   else if (q.kind === 'confession') {
     const n = N(S, d.npc);
-    if (!n?.alive) return;
+    if (!n?.alive || n.court !== p.id || n.captiveOf != null || n.agentOf !== d.by) return;
     if (option === 'kill') {
       log(S, 'execution', `${n.name} was hanged at ${S.provinces[p.home].name}.`, { pid: p.id, prov: p.home });
       record(S, 'hanging', p.id, d.by, `${n.name} was hanged.`, []);
@@ -483,7 +546,7 @@ export function applyEffects(S, p, e = {}) {
     else if (k === 'walls') home.b.walls = clamp((home.b.walls || 0) + v, 0, 4);
     else if (k === 'loyalty') for (const n of atCourt(S, p.id)) feel(n, v, 0);
     else if (k === 'fear') for (const n of atCourt(S, p.id)) feel(n, 0, v);
-    else if (k === 'men') for (const a of armiesOf(S, p.id)) a.men = Math.round(a.men * (1 + v / 100));
+    else if (k === 'men') for (const a of armiesOf(S, p.id)) changeStrength(a, 1 + v / 100);
     else if (k === 'sickRuler' && chance(S, v / 100)) {
       N(S, p.ruler).sick = 2;
       tell(S, p.id, 'family', `${N(S, p.ruler).name} has taken to bed, and is not getting better.`);
@@ -494,10 +557,40 @@ export function applyEffects(S, p, e = {}) {
 const HARVEST = [0.12, 0.28, 0.55, 0.05];
 const YIELD = { highlands: 30, riverlands: 66, coast: 38, deepwood: 42, marches: 40 };
 
-const STEPS = {
+function changeStrength(a, factor) {
+  if (a.lock) a.pendingMen = (a.pendingMen ?? 1) * factor;
+  else a.men = Math.round(a.men * factor);
+}
+
+// Store time per setting so rounding happens only at settlement.
+function accrue(S, p) {
+  const ledger = p.ledger ??= { at: S.nextSeason - S.seasonMs, tax: TAX.map(() => 0), pay: PAY.map(() => 0), rations: RATIONS.map(() => 0) };
+  for (const k of ['tax', 'pay', 'rations']) ledger[k][p[k]] += S.now - ledger.at;
+  ledger.at = S.now;
+}
+
+function policy(S, p) {
+  if (S.v === 2) accrue(S, p);
+  const avg = (key, table, field) => table.reduce((sum, row, i) => {
+    const weight = p.ledger ? p.ledger[key][i] / S.seasonMs : Number(p[key] === i);
+    return sum + weight * (typeof field === 'function' ? field(i) : row[field]);
+  }, 0);
+  const result = {
+    rate: avg('tax', TAX, 'per1000'), pressure: avg('tax', TAX, i => i),
+    harsh: avg('tax', TAX, i => i === 4 ? 10 : 0),
+    peasants: avg('tax', TAX, 'peasants') + avg('rations', RATIONS, 'peasants'),
+    unrest: avg('tax', TAX, 'unrest') + avg('rations', RATIONS, 'unrest'),
+    wages: avg('pay', PAY, 'cost'), morale: avg('pay', PAY, 'morale'), eat: avg('rations', RATIONS, 'eat'),
+  };
+  delete p.ledger;
+  return result;
+}
+
+export const STEPS = {
   economy(S) {
     const tribute = {};
     for (const p of S.players) {
+      const rates = policy(S, p);
       const L = lands(S, p.id);
       const men = armiesOf(S, p.id);
       const soldiers = men.filter((a) => !a.merc).reduce((s, a) => s + a.men, 0);
@@ -509,7 +602,7 @@ const STEPS = {
       for (const v of L) {
         if (v.siege) continue;
         const calm = clamp(1.15 - v.unrest / 120, 0.35, 1.1);
-        gold += (v.pop / 1000) * TAX[p.tax].per1000 * calm + (v.b.market || 0) * 13 * (S.law?.id === 'open-roads' ? 1.35 : 1);
+        gold += (v.pop / 1000) * rates.rate * calm + (v.b.market || 0) * 13 * (S.law?.id === 'open-roads' ? 1.35 : 1);
         grain += (v.pop / 1000) * YIELD[v.biome] * HARVEST[S.season] * labour * (1 + (v.b.farms || 0) * 0.22) * calm * (v.resource === 'grain' && v.kind === 'wild' ? 1.5 : 1);
         const out = (v.kind === 'home' ? 8 : 6) * (1 + (v.b.workshop || 0) * 0.6) * calm;
         if (v.resource === 'silver') gold += out * 4; else if (v.resource && v.resource !== 'grain') got[v.resource] += out;
@@ -518,10 +611,10 @@ const STEPS = {
       gold += skill(S, p.id, 'steward') * 2 + p.ap.merchants * 0.18 + (p.region === 'coast' ? 24 : 0);
       const steward = holder(S, p.id, 'steward');
       if (steward && steward.loyalty < 30 && has(steward, 'greedy')) { gold -= 14; if (chance(S, 0.3)) tell(S, p.id, 'rumour', 'The treasury counts keep coming out a little short.'); }
-      const wages = men.reduce((s, a) => s + (a.men / 1000) * (a.merc ? 70 : 26) * PAY[p.pay].cost, 0) + L.reduce((s, v) => s + v.garrison * 0.008, 0);
+      const wages = men.reduce((s, a) => s + (a.men / 1000) * (a.merc ? 70 : 26) * rates.wages, 0) + L.reduce((s, v) => s + v.garrison * 0.008, 0);
       const spoil = S.season === 3 ? (p.res.salt >= 8 ? 0.03 : 0.14) : 0;
       if (S.season === 3 && p.res.salt >= 8) p.res.salt -= 8;
-      const eaten = ((people / 1000) * 9 + (soldiers / 1000) * 14) * RATIONS[p.rations].eat;
+      const eaten = ((people / 1000) * 9 + (soldiers / 1000) * 14) * rates.eat;
       const share = Math.max(0, gold);
       let owed = 0;
       if (p.liege != null) { const t = share * 0.25; tribute[p.liege] = (tribute[p.liege] || 0) + t; owed += t; }
@@ -545,26 +638,26 @@ const STEPS = {
       if (p.res.gold < 0) {
         const broke = -p.res.gold;
         p.res.gold = 0;
-        for (const a of [...men]) { a.morale = clamp(a.morale - 20); a.men = Math.round(a.men * (a.merc ? 0.4 : 0.85)); if (a.men < 60) dropArmy(S, a); }
+        for (const a of [...men]) { a.morale = clamp(a.morale - 20); changeStrength(a, a.merc ? 0.4 : 0.85); if (!a.lock && a.men < 60) dropArmy(S, a); }
         for (const n of atCourt(S, p.id)) if (n.role !== 'ruler') feel(n, -4, 0);
         tell(S, p.id, 'broke', `You are ${broke} gold short. Soldiers are leaving, and taking their swords.`);
         const h = S.provinces[p.home];
         if (chance(S, 0.2) && h.b.walls > 1) { h.b.walls--; log(S, 'decay', `Part of the wall at ${h.name} has collapsed. Nobody was paid to fix it.`, { prov: h.id, pid: p.id }); }
       }
-      for (const a of men) a.morale = clamp(a.morale + (PAY[p.pay].morale - a.morale) * 0.3);
+      for (const a of men) a.morale = clamp(a.morale + (rates.morale - a.morale) * 0.3);
 
       const drift = (k, t, s = 0.25) => { p.ap[k] = clamp(p.ap[k] + (clamp(t) - p.ap[k]) * s); };
-      drift('peasants', TAX[p.tax].peasants + RATIONS[p.rations].peasants - (1 - labour) * 45 + (p.honour - 50) * 0.15);
-      drift('nobles', 62 - Math.max(0, S.turn - p.lastWar - 6) * 4 + (p.honour - 50) * 0.3 - (p.liege != null ? 12 : 0) - (p.tax === 4 ? 10 : 0));
+      drift('peasants', rates.peasants - (1 - labour) * 45 + (p.honour - 50) * 0.15);
+      drift('nobles', 62 - Math.max(0, S.turn - p.lastWar - 6) * 4 + (p.honour - 50) * 0.3 - (p.liege != null ? 12 : 0) - rates.harsh);
       drift('clergy', 52 + L.reduce((s, v) => s + (v.b.church || 0), 0) * 9 + (p.honour - 50) * 0.3 - p.dread * 0.15 + skill(S, p.id, 'chaplain'));
-      drift('merchants', 50 + L.reduce((s, v) => s + (v.b.market || 0), 0) * 7 - (p.tax - 2) * 9 + (S.turn - p.lastWar > 4 ? 6 : -6));
+      drift('merchants', 50 + L.reduce((s, v) => s + (v.b.market || 0), 0) * 7 - (rates.pressure - 2) * 9 + (S.turn - p.lastWar > 4 ? 6 : -6));
       for (const v of L) {
-        const t = 26 + TAX[p.tax].unrest + RATIONS[p.rations].unrest + hunger * 30 + (1 - labour) * 50 - (p.ap.peasants - 50) * 0.25
+        const t = 26 + rates.unrest + hunger * 30 + (1 - labour) * 50 - (p.ap.peasants - 50) * 0.25
           - (v.b.church || 0) * 7 - (p.ap.clergy - 50) * 0.12 - Math.min(12, v.garrison / 60) - p.dread * 0.12 + (S.turn - v.takenTurn < 5 ? 14 : 0);
         v.unrest = clamp(v.unrest + (clamp(t) - v.unrest) * 0.35);
         const cap = { capital: 16000, home: 13000, wild: 6500 }[v.kind] * (1 + (v.b.farms || 0) * 0.12);
         v.pop = Math.round(v.pop * (1 + 0.012 * (1 - v.pop / cap) * 2 - (v.unrest > 60 ? 0.02 : 0)));
-        if (v.unrest > 72 && chance(S, (v.unrest - 66) / 70)) revolt(S, p, v);
+        if (!v.lock && v.unrest > 72 && chance(S, (v.unrest - 66) / 70)) revolt(S, p, v);
       }
       p.dread = clamp(p.dread - 1.5);
       p.honour = clamp(p.honour + (p.honour < 50 ? 1 : 0));
@@ -638,7 +731,8 @@ const STEPS = {
       if (!ok.length) continue;
       const e = pick(S, ok);
       p.recent = [...(p.recent || []), e.id].slice(-7);
-      ask(S, p.id, { kind: 'event', title: e.title, text: e.text, data: { event: e.id }, options: e.options.map((o, i) => ({ id: String(i), label: o.label, hint: costHint(o.effects) })) });
+      const fallback = { 'red-sickness': 2, 'tax-collector': 2, deserters: 1, 'silver-tongue': 1, witch: 1, pirates: 1, flood: 1, tournament: 1, relic: 1, 'foreign-host': 1 };
+      ask(S, p.id, { kind: 'event', def: String(fallback[e.id] ?? 0), title: e.title, text: e.text, data: { event: e.id }, options: e.options.map((o, i) => ({ id: String(i), label: o.label, hint: costHint(o.effects) })) });
     }
     checkAmbitions(S);
   },
@@ -653,7 +747,7 @@ const STEPS = {
       text: `${law.title}. ${law.text} Votes are secret. What people say out loud is up to them.`,
       options: [{ id: 'yes', label: 'Vote for it' }, { id: 'no', label: 'Vote against it' }],
     });
-    S.queue.unshift('count');
+    if (S.v === 1) S.queue.unshift('count');
   },
   count(S) {
     const yes = Object.values(S.votes).filter((v) => v === 'yes').length;
@@ -665,44 +759,12 @@ const STEPS = {
     S.bill = null;
   },
 
-  season(S) {
-    const T = S.throne;
-    if (T.king != null) {
-      if (S.provinces[0].owner === T.king) {
-        if (S.turn > T.since) T.held++;
-        if (T.held >= THRONE_SEASONS) {
-          S.winner = T.king; S.phase = 'over';
-          log(S, 'victory', `${N(S, P(S, T.king).ruler).name} of House ${P(S, T.king).house} has held the throne for a full year. The realm has a king.`, { pid: T.king, prov: 0 });
-          return;
-        }
-        log(S, 'crown', `The crown has survived ${T.held} of ${THRONE_SEASONS} seasons.`, { pid: T.king, prov: 0 });
-      } else S.throne = { king: null, since: null, held: 0, defy: [], traitor: null, tribute: 1 };
-    }
-    startSeason(S);
-  },
 };
 
 function costHint(e = {}) {
   const good = GOODS.filter((g) => e[g]).map((g) => `${e[g] > 0 ? '+' : ''}${e[g]} ${g}`);
   return good.join(', ');
 }
-
-function startSeason(S, first = false) {
-  if (!first) {
-    S.turn++;
-    S.season = S.turn % 4;
-    S.year = 1 + Math.floor(S.turn / 4);
-    S.order.push(S.order.shift()); // a different lord goes first each season
-  }
-  S.phase = 'turns';
-  S.at = 0;
-  S.queue = [];
-  S.offers = S.offers.filter((o) => S.turn - o.turn < 3);
-  for (const p of S.players) { p.decree = false; p.word = false; }
-  if (!first) runBots(S);
-}
-// Bots that go first in the opening season play only once the game has been shown.
-export function kick(S) { if (S.phase === 'turns') runBots(S); }
 
 function revolt(S, p, v) {
   const lost = Math.round(v.garrison * 0.45);

@@ -1,3 +1,5 @@
+import { connectGame } from '/connection.js';
+import { syncClock, timer, freezeClock } from '/clock.js';
 // The big screen: lobby, map and public news. It never receives anybody's secrets.
 import { WarTable } from './scene.js';
 import { shieldSVG } from '/shared/emblems.js';
@@ -10,21 +12,27 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const table = new WarTable($('view'));
 window.table = table; // handy when working on the map
 
-let ws, state = null, built = null, building = false, lastLog = null, labels = [], cardTimer = null;
-const send = (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m));
+let state = null, built = null, building = false, lastLog = null, labels = [], cardTimer = null;
 const queue = [];
-const host = (what, extra) => send({ t: 'host', what, ...extra });
+const host = (what, extra) => send({ t: 'host', generation: state.generation, what, ...extra });
 
-function connect() {
-  ws = new WebSocket(`ws://${location.host}`);
-  ws.onopen = () => send({ t: 'hello', role: 'table' });
-  ws.onclose = () => setTimeout(connect, 1000);
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m.t === 'join') { $('qr').innerHTML = m.qr; $('url').textContent = m.url; }
-    if (m.t === 'error') toast(m.text);
-    if (m.t === 'state') { state = m; render(); }
-  };
+function disconnected() {
+  freezeClock();
+  if (news.battle != null) {
+    hideCard();
+    news.battle = null;
+  }
+}
+function receive(m) {
+  if (m.t === 'join') { $('qr').innerHTML = m.qr; $('url').textContent = m.url; }
+  if (m.t === 'error') toast(m.text);
+  if (m.t === 'clock' && m.generation === state?.generation) syncClock(state.pub, m.now);
+  if (m.t === 'state') {
+    state = m;
+    $('saveWarning').hidden = !m.saveFailed;
+    syncClock(m.pub);
+    render();
+  }
 }
 function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200); }
 
@@ -87,11 +95,13 @@ table.onFrame = () => {
 
 function hud(pub) {
   $('date').textContent = `${SEASONS[pub.season]}, year ${pub.year}`;
-  const wait = pub.waiting.map((i) => pub.players[i]).filter((p) => !p.bot).map((p) => p.name);
-  const a = pub.active != null ? pub.players[pub.active] : null;
-  $('turn').innerHTML = pub.phase === 'over' ? 'The realm has a king' : wait.length ? `Waiting for <b>${wait.map(esc).join(', ')}</b>` : a ? `<b>${esc(a.name)}</b> of House ${esc(a.house)} is deciding` : '';
-  $('houses').innerHTML = pub.order.slice().map((i) => pub.players[i]).map((p) => {
-    const line = pub.throne.king === p.id ? `King for ${pub.throne.held} of 4 seasons` : p.liege != null ? `Kneels to House ${esc(pub.players[p.liege].house)}` : `${p.regionLabel}, ${p.lands} ${p.lands === 1 ? 'land' : 'lands'}`;
+  const conflicts = pub.battles.map(b => esc(pub.provinces[b.prov].name) + ' ' + timer(b.due));
+  $('turn').innerHTML = pub.phase === 'over' ? 'The realm has a king'
+    : pub.legacy ? 'Finishing saved season · ' + esc(pub.players[pub.active]?.name ?? 'Decisions pending')
+    : pub.paused ? esc(pub.pauseReason || 'Paused') + ' · Resume from Menu'
+    : [timer(pub.nextSeason) + ' until season end', ...conflicts].join(' · ');
+  $('houses').innerHTML = pub.players.map((p) => {
+    const line = pub.throne.king === p.id ? `Victory in ${timer(pub.throne.winAt)}` : p.liege != null ? `Kneels to House ${esc(pub.players[p.liege].house)}` : `${p.regionLabel}, ${p.lands} ${p.lands === 1 ? 'land' : 'lands'}`;
     return `<li class="${pub.active === p.id ? 'now' : ''} ${state.seats[p.id]?.online ? '' : 'off'}">${shieldSVG(p.color, p.emblem, 36)}<div><strong>${esc(p.house)}</strong><span>${line}</span><span>${pub.throne.traitor === p.id ? 'Declared a traitor' : `${p.honour[0].toUpperCase() + p.honour.slice(1)}, ${p.dread}`}</span></div></li>`;
   }).join('');
   const color = (l) => (l.pid != null ? pub.players[l.pid].color : l.winner != null ? pub.players[l.winner].color : '#f2ead950');
@@ -99,10 +109,16 @@ function hud(pub) {
 }
 
 function news(pub) {
-  if (pub.battle && news.battle !== pub.battle.id) {
-    news.battle = pub.battle.id; horn();
+  if (pub.phase === 'over' && pub.log.at(-1)?.id > lastLog) {
+    // An unresolved battle does not block an expired crown deadline.
+    if (news.battle != null) { hideCard(); news.battle = null; }
+    queue.length = 0;
+  } else if (pub.phase !== 'over' && pub.battle && (news.battle !== pub.battle.id || news.paused !== pub.paused)) {
+    if (news.battle !== pub.battle.id) horn();
+    news.battle = pub.battle.id;
+    news.paused = pub.paused;
     const v = pub.provinces[pub.battle.prov], side = (id) => (id == null ? '<b>The locals</b>' : `${shieldSVG(pub.players[id].color, pub.players[id].emblem, 44)}<b>${esc(pub.players[id].house)}</b>`);
-    showCard(`<h2>Battle at ${esc(v.name)}</h2><div class="sides"><div>${side(pub.battle.att)}</div><i>against</i><div>${side(pub.battle.def)}</div></div><p>The battle plans are being made in secret.</p>`, 0);
+    showCard(`<h2>Battle at ${esc(v.name)}</h2><div class="sides"><div>${side(pub.battle.att)}</div><i>against</i><div>${side(pub.battle.def)}</div></div><p>Battle plans are secret. ${pub.paused ? 'Game paused.' : timer(pub.battle.due)}</p>`, 0);
   }
   if (!pub.battle && news.battle != null) { news.battle = null; hideCard(); }
   for (const l of pub.log) if (l.id > lastLog) { lastLog = l.id; if (['battle', 'capture', 'crown', 'betrayal', 'victory', 'execution', 'death', 'siege', 'council', 'revolt', 'fire'].includes(l.type)) queue.push(l); }
@@ -110,7 +126,7 @@ function news(pub) {
   next();
 }
 function next() {
-  if (next.busy || !queue.length || !state?.started || (state.pub.battle && !queue.some((q) => q.type === 'battle'))) return;
+  if (next.busy || !queue.length || !state?.started || (state.pub.phase !== 'over' && state.pub.battle && !queue.some((q) => q.type === 'battle'))) return;
   const pub = state.pub;
   while (queue.length > 1 && queue[0].turn < pub.turn - 1) queue.shift(); // old news is no news
   const l = queue.shift();
@@ -152,14 +168,14 @@ $('btnMenu').onclick = () => {
     <h3>Seats</h3><ul>${state.seats.filter((s) => !s.bot).map((s) => `<li><span>${esc(s.name)} of House ${esc(s.house)}${s.open ? ', open' : s.online ? '' : ', away'}</span><button data-open="${s.i}">Open seat</button></li>`).join('')}</ul>
     <p>Open a seat if someone changes phones. Whoever takes it sees that lord's secrets.</p>
     <h3>Phones join at</h3><p>${esc($('url').textContent)}</p><h3>Table</h3>
-    <div class="row"><button data-x="force">Skip whoever we are waiting for</button><button data-x="quit">Save and leave</button><button data-x="close" class="main">Back to the game</button></div>`;
+    <div class="row">${state.pub.legacy ? '<button data-x="force">Skip saved decision</button>' : state.pub.phase === 'over' ? '' : state.pub.paused ? '<button data-x="resume">Resume</button>' : '<button data-x="pause">Pause</button>'}<button data-x="quit">Save and leave</button><button data-x="close" class="main">Back to the game</button></div>`;
   m.showModal();
 };
 $('menu').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.open) { host('openSeat', { seat: Number(b.dataset.open) }); toast('Seat open. Join from the other phone.'); }
-  if (b.dataset.x === 'force') host('force');
+  if (['pause', 'resume', 'force'].includes(b.dataset.x)) host(b.dataset.x);
   if (b.dataset.x === 'quit') { host('quit'); queue.length = 0; next.busy = false; }
   $('menu').close();
 });
-connect();
+const send = connectGame(() => ({ t: 'hello', role: 'table' }), receive, disconnected);

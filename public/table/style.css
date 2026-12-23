@@ -75,3 +75,6 @@ button.main{background:var(--wax);border-color:#d8494d}button.main:hover{backgro
 #toast{position:fixed;left:50%;top:24px;transform:translateX(-50%);background:var(--wax);padding:12px 20px;border-radius:3px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9}#toast.on{opacity:1}
 @media(max-width:900px){#lobby{grid-template-columns:minmax(0,1fr);overflow:auto;height:100%}#lobby .title{grid-column:auto}#chronicle{width:44vw}#houses{width:210px}#date{font-size:28px}#hud header{padding:16px 20px 30px;top:60px}}
 @media(prefers-reduced-motion:reduce){#scene-card{animation:none}#houses li{transition:none}}
+
+#connection,#saveWarning{position:fixed;z-index:100;inset:0 0 auto;background:#672626;color:#fff4dc;text-align:center;padding:10px 12px;font:600 16px/1.4 system-ui;pointer-events:none}
+#saveWarning{inset:auto 0 0}

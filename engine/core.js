@@ -42,7 +42,14 @@ export function tell(S, pid, kind, text, extra = {}) {
   if (p.inbox.length > 90) p.inbox.shift();
 }
 export function ask(S, pid, prompt) {
-  S.prompts.push({ id: nid(S), pid, blocking: false, def: prompt.options[0].id, ...prompt });
+  const q = { id: nid(S), pid, def: prompt.options[0].id, ...prompt };
+  if (S.v === 2) {
+    delete q.blocking;
+    q.due = q.kind === 'battle' ? S.battles.find(b => b.id === q.data.battle).due
+      : q.kind === 'council' ? S.nextSeason : S.now + S.seasonMs;
+    if (P(S, pid).bot) q.replyAt = S.now + ri(S, 1500, 4500);
+  }
+  S.prompts.push(q);
 }
 export function remember(S, n, text) {
   n.memory.push({ turn: S.turn, text });
@@ -106,6 +113,7 @@ export function fillCourt(S, pid) {
 // What really happened, and what evidence is left behind. Clues are built from this.
 export function record(S, type, by, victim, text, clues) {
   const t = { id: nid(S), turn: S.turn, type, by, victim, text, clues, found: 0, closed: false };
+  if (S.v === 2) t.expires = S.now + 8 * S.seasonMs;
   S.truths.push(t);
   return t;
 }
