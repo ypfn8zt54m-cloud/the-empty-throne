@@ -2,10 +2,10 @@
 
 Nothing goes into the game until Gabriel approves it, so you cannot break anything by trying.
 
-1. Press **Fork** on GitHub to get your own copy, and work there.
+1. Send Gabriel your GitHub username and accept the invitation. Only invited people can send changes. Then make a branch with a short name, such as `event-drunk-bishop`.
 2. Change something. Play it.
 3. Run `npm test`. If you changed numbers, run `npm run balance` too.
-4. Open a pull request from your copy and say what it adds and why it is fun.
+4. Open a pull request and say what it adds and why it is fun.
 
 ## Using an AI assistant
 
