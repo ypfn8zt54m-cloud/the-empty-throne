@@ -37,9 +37,9 @@ The game saves in `saves/` after moves and timed events. Loaded games start paus
 | `content/` | Events, people, buildings, plots, numbers. The easiest place to add ideas |
 | `engine/` | The rules. No graphics, no network |
 | `server/` | Runs the table, phones and saves |
-| `public/table/` | The 3D map on the big screen |
+| `public/table/` | The map on the big screen |
 | `public/phone/` | The private phone screen |
 | `shared/` | Map layout and emblems, used by all of the above |
 
-`npm test` checks the rules. `npm run balance` plays 160 computer games and shows who wins and how.
+`npm test` checks the rules. `npm run balance` plays 1200 computer games on new lands and shows who wins and how.
 See [CONTRIBUTING.md](CONTRIBUTING.md) to add your own ideas. AI assistants should start with [AGENTS.md](AGENTS.md).

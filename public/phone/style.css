@@ -90,8 +90,15 @@ main{padding:14px 14px calc(96px + env(safe-area-inset-bottom));max-width:560px;
 /* the map */
 .map{background:#0a2532;border:1px solid var(--edge);border-radius:4px;overflow:hidden;cursor:pointer}
 .map>svg{width:100%;height:auto;color:#2f190c}.map text{font:10.5px var(--serif);text-anchor:middle;fill:#26130a;stroke:#eedfbc;stroke-width:2.6px;paint-order:stroke;stroke-linejoin:round}
-.map polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}.halo{stroke:#f3e4c0;stroke-width:5}.road{stroke:#8c1a1c;stroke-width:2.4;stroke-dasharray:1 5}
+.map .halo,.map .road,.chosen{fill:none;stroke-linecap:round;stroke-linejoin:round}.halo{stroke:#f3e4c0;stroke-width:5}.road{stroke:#8c1a1c;stroke-width:2.4;stroke-dasharray:1 5}
 .map .fire{color:#b3240f}.map .camp{color:#6e0f12}
+.map.wait{display:grid;place-items:center;cursor:default}.map.wait p{font:italic 19px var(--serif);color:var(--dim)}
+.map.wide{position:relative;background:#183a4b}.roll{overflow:auto hidden;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}.roll::-webkit-scrollbar{display:none}
+.sheet{position:relative;margin:auto}.sheet canvas{position:absolute;inset:0;width:100%;height:100%}.sheet>svg{position:relative;color:#2f190c}
+.wide text{font-size:12px;stroke-width:3px}.wide .home,.wide .capital{font-size:13px}
+.chosen{fill:#fff6dc4d;stroke:#fff3cf;stroke-width:2.2}.chosen.under{fill:none;stroke:#3a1408;stroke-width:5}
+.badge circle{fill:#f0e1bb;stroke:#573820}.map .badge.fire,.map .badge.camp{color:#fff1d2}.badge.fire circle{fill:#a5260f}.badge.camp circle{fill:var(--house)}.crown{color:#6d4308;stroke-width:2;fill:#e2b64a}
+.edge{pointer-events:none;position:absolute;top:0;bottom:0;right:0;width:28px;display:grid;place-items:center;color:#ffe2a6;background:linear-gradient(90deg,#0b202b00,#0b202ba6)}.edge:not(:last-child){right:auto;left:0;transform:scaleX(-1)}.edge svg{pointer-events:auto;width:25px;height:50px;padding:0 3px;background:#0b202be0;border-radius:7px 0 0 7px}
 
 /* what opens on top */
 dialog{border:0;outline:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;background:#030b12e0;color:var(--cream);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}

@@ -10,6 +10,7 @@
 </head>
 <body class="lobby">
 <canvas id="view"></canvas>
+<div id="map" hidden></div>
 <div id="labels"></div>
 
 <section id="lobby">
@@ -38,11 +39,11 @@
 <section id="loading" hidden><p id="loadText"></p><div><i id="loadBar"></i></div></section>
 
 <section id="hud" hidden>
-  <header><h2 id="date"></h2><p id="turn"></p></header>
+  <header id="banner"><h2 id="date"></h2><p id="turn"></p></header>
   <ol id="houses"></ol>
   <div id="chronicle"></div>
   <div id="place"></div>
-  <nav><button id="btnView">Whole map</button><button id="btnMenu">Menu</button></nav>
+  <nav id="controls"><button id="btnView">Whole map</button><button id="btnMenu">Menu</button></nav>
 </section>
 
 <section id="scene-card" hidden></section>

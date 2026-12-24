@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { createGame, advanceTo, COLORS } from '../engine/game.js';
 import { lanAddress } from '../server/lan.js';
 
-const PORT = 4711, SAVES = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-'));
+// Any free port, so that two people, or two AIs, can run the tests at once.
+const PORT = await new Promise((resolve) => { const s = net.createServer().listen(0, () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const SAVES = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function boot(dir = SAVES, flags = []) {
@@ -53,8 +56,7 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   await wait(100);
   assert.ok(!a.state.started && a.errors.length === 1);
   table.send({ t: 'host', what: 'start' });
-  await wait(250);
-  assert.ok(a.state.started && a.state.me && b.state.me);
+  await until(() => a.state.started && a.state.me && b.state.me); // a new land is drawn first
   assert.equal(a.state.me.me, 0);
   assert.equal(table.state.me, undefined, 'the big screen must never see secrets');
 
@@ -105,7 +107,7 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   srv = await boot();
   const table2 = await client('table');
   assert.equal(table2.state.saves.length, 1);
-  table2.send({ t: 'host', what: 'load', id: table2.state.saves[0].id }); await wait(250);
+  table2.send({ t: 'host', what: 'load', id: table2.state.saves[0].id }); await until(() => table2.state.started);
   const again = await client('phone', now.token);
   assert.equal(again.state.me.me, i);
   assert.equal(again.state.pub.turn, turn);
@@ -124,13 +126,118 @@ test('phone URL prefers Wi-Fi over host-only Ethernet on another private subnet'
   assert.equal(lanAddress(interfaces, 'example.com'), '10.0.0.155');
 });
 
-async function until(predicate) {
-  for (let i = 0; i < 120; i++) {
+async function until(predicate, seconds = 30) {
+  for (let i = 0; i < seconds * 20; i++) {
     if (predicate()) return;
     await wait(50);
   }
   assert.fail('Timed out waiting for server state');
 }
+const landNow = async () => { const r = await fetch(`http://127.0.0.1:${PORT}/land.json`); return { status: r.status, text: await r.text() }; };
+
+test('a land is drawn, kept, found again and never mixed up', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-land-'));
+  const quiet = (p) => { p.stderr.removeAllListeners('data'); return p; }; // this test breaks files on purpose
+  const srv = quiet(await boot(dir)), clients = [];
+  t.after(() => { for (const c of clients) c.ws.terminate(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const join = async (...args) => { const c = await client(...args); clients.push(c); return c; };
+  const table = await join('table'), a = await join('phone'), late = await join('phone');
+  const host = (what, more) => table.send({ t: 'host', what, generation: table.state.generation, ...more });
+  assert.equal((await landNow()).status, 404);
+
+  // An old save has no land, and must not get one.
+  const seats = [0, 1].map((i) => ({ name: 'P' + i, house: 'House' + i, color: COLORS[i], emblem: i, token: 'seat' + i }));
+  fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ id: 'old', savedAt: 1, seats, state: createGame({ seed: 5, players: seats }) }));
+  host('load', { id: 'old' });
+  await until(() => table.state.started);
+  assert.equal(table.state.pub.land, undefined);
+  assert.equal((await landNow()).status, 404);
+  host('quit');
+  await until(() => !table.state.started);
+
+  a.send({ t: 'join', name: 'Ann', house: 'Ash', emblem: 1 });
+  host('addBot');
+  await until(() => table.state.seats.length === 2);
+  host('start');
+  await until(() => table.state.drawing && a.state.drawing);
+  // Nobody comes or goes, and nothing else begins, until the land is there.
+  host('start'); host('addBot'); host('removeSeat', { seat: 1 }); host('quit'); host('load', { id: 'old' });
+  a.send({ t: 'leave' });
+  late.send({ t: 'join', name: 'Late', house: 'Lark', emblem: 2 });
+  await until(() => table.errors.length >= 4 && a.errors.length && late.errors.length);
+  for (const text of [...table.errors, ...a.errors, ...late.errors]) assert.match(text, /The land is being drawn/);
+  assert.equal(table.state.seats.length, 2);
+  assert.equal((await landNow()).status, 404);
+  a.ws.terminate(); // a lost phone does not stop it
+  await until(() => table.state.started);
+  assert.equal(table.state.drawing, false);
+  assert.equal(table.state.pub.paused, true, 'the game waits for the lost player');
+
+  const land = await landNow(), shown = JSON.parse(land.text), id = fs.readdirSync(dir).find((f) => f.endsWith('.land.json')).replace('.land.json', '');
+  assert.equal(land.status, 200);
+  assert.equal(shown.seed, table.state.pub.land.seed);
+  assert.deepEqual(shown.provinces.map((p) => p.name), table.state.pub.provinces.map((p) => p.name));
+  assert.deepEqual(Object.keys(shown).sort(), ['coast', 'high', 'n', 'own', 'provinces', 'rivers', 'roads', 'seed', 'shape', 'title', 'tracks', 'v', 'villages']);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, id + '.json'), 'utf8'));
+  assert.notEqual(saved.state.seed, shown.seed);
+  for (const c of [table, late]) assert.ok(!JSON.stringify(c.state).includes(String(saved.state.seed)), 'the seed of the game is a secret');
+
+  const back = await join('phone', a.token);
+  assert.equal(back.state.me.me, 0);
+  host('quit');
+  await until(() => !table.state.started);
+  assert.equal((await landNow()).status, 404);
+  assert.ok(!table.state.saves.some((s) => s.id.includes('land')), 'a land is not a save');
+
+  // The same land every time: from its file, and drawn again when the file is missing, damaged or of another game.
+  const file = path.join(dir, id + '.land.json');
+  const breakIt = [() => {}, () => fs.unlinkSync(file), () => fs.writeFileSync(file, land.text.slice(0, 5000)), () => fs.writeFileSync(file, JSON.stringify({ ...shown, seed: 1 }))];
+  for (const change of breakIt) {
+    change();
+    host('load', { id });
+    await until(() => table.state.started);
+    assert.equal((await landNow()).text, land.text);
+    assert.equal(fs.readFileSync(file, 'utf8'), land.text);
+    host('quit');
+    await until(() => !table.state.started);
+  }
+
+  // A save whose land cannot be found leaves the table as it was.
+  const lost = structuredClone(saved);
+  Object.assign(lost, { id: 'lost' }); lost.state.provinces[1].name = 'Nowhere';
+  fs.writeFileSync(path.join(dir, 'lost.json'), JSON.stringify(lost));
+  const errors = table.errors.length;
+  host('load', { id: 'lost' });
+  await until(() => table.errors.length > errors);
+  assert.match(table.errors.at(-1), /The map of this save is lost/);
+  await until(() => !table.state.drawing);
+  assert.equal(table.state.started, false);
+});
+
+test('when no land can be drawn, the lobby stays open', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-fail-'));
+  // The background worker of this child stops at once, without an answer.
+  const preload = `
+    import threads from 'node:worker_threads';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { EventEmitter } from 'node:events';
+    threads.Worker = class extends EventEmitter { constructor() { super(); setTimeout(() => this.emit('exit', 0), 50); } };
+    syncBuiltinESMExports();
+  `;
+  const srv = await boot(dir, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);
+  const table = await client('table'), a = await client('phone');
+  t.after(() => { for (const c of [table, a]) c.ws.terminate(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  a.send({ t: 'join', name: 'Ann', house: 'Ash', emblem: 1 });
+  table.send({ t: 'host', what: 'addBot' });
+  await until(() => table.state.seats.length === 2);
+  table.send({ t: 'host', what: 'start' });
+  await until(() => table.errors.length);
+  assert.match(table.errors[0], /No land could be drawn/);
+  await until(() => !table.state.drawing);
+  assert.equal(table.state.started, false);
+  a.send({ t: 'leave' });
+  await until(() => table.state.seats.length === 1);
+});
 
 test('overlapping battles finish across a season with a lost phone and EPERM on autosave rename', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-battle-'));

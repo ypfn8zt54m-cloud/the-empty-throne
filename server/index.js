@@ -11,6 +11,9 @@ import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
 import { nextDueAt } from '../engine/time.js';
 import { resumeLegacy, force } from '../engine/legacy.js';
 import { publicView, privateView } from '../engine/view.js';
+import { SEASON_MINUTES } from '../content/rules.js';
+import { unpackLand } from '../shared/land.js';
+import { drawLand } from './land.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SAVES = process.env.SAVES || path.join(ROOT, 'saves');
@@ -35,6 +38,12 @@ const server = http.createServer((req, res) => {
     res.end('The Empty Throne is reachable. Open /play to join.');
     return;
   }
+  // The land of this game. Everybody may see it, so it carries nothing secret.
+  if (url === '/land.json') {
+    if (!room.land) { res.writeHead(404).end('Not found'); return; }
+    res.writeHead(200, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(room.land);
+    return;
+  }
   if (url === '/play' || url === '/play/') console.log('Player page requested.');
   if (url === '/') url = '/table/index.html';
   if (url === '/play' || url === '/play/') url = '/phone/index.html';
@@ -50,7 +59,11 @@ const server = http.createServer((req, res) => {
 
 // ------------------------------------------------------------ room
 let room = freshRoom();
-function freshRoom() { return { id: null, state: null, seats: [], startedAt: null }; }
+function freshRoom() { return { id: null, state: null, seats: [], startedAt: null, land: null, landKept: false, drawing: false }; }
+// `land` is the text of the land, as every screen gets it. Older saves have none.
+// Nobody comes or goes while a land is being drawn for this number of lords.
+const settled = () => { if (room.drawing) throw new Error('The land is being drawn. One moment.'); };
+const landFile = (id) => path.join(SAVES, id + '.land.json');
 // seat: { token, name, house, color, emblem, bot, open }
 
 const sockets = new Set();
@@ -73,6 +86,7 @@ function save() {
   if (!room.state) return true;
   const file = path.join(SAVES, room.id + '.json');
   const previous = saveFailed;
+  keepLand();
   try {
     fs.writeFileSync(file + '.tmp', JSON.stringify({ id: room.id, savedAt: Date.now(), seats: room.seats, state: room.state }));
     fs.renameSync(file + '.tmp', file);
@@ -88,6 +102,37 @@ function save() {
 
 function saveBeforeLeaving() {
   if (!save()) throw new Error('Save failed. Keep this game open while the server retries.');
+}
+
+// The land never changes, so it is written once, next to the save. If that fails, the next save tries again.
+function keepLand() {
+  if (!room.land || room.landKept) return;
+  const file = landFile(room.id);
+  try {
+    fs.writeFileSync(file + '.tmp', room.land);
+    fs.renameSync(file + '.tmp', file);
+    room.landKept = true;
+  } catch (err) { console.error('Could not save the land yet:', err.code ?? err.name); }
+}
+// Everybody sees that a land is being drawn. `settled` keeps the table as it is until it is done.
+async function draw(seed, n, tries) {
+  room.drawing = true;
+  broadcast();
+  try { return await drawLand(seed, n, tries); } finally { room.drawing = false; }
+}
+// Is this the land the game was played on? The rules use the copy in S, and the picture must agree with it.
+const fits = (land, S) => land.v === S.land.v && land.seed === S.land.seed && land.n === S.n && land.provinces.length === S.provinces.length
+  && land.provinces.every((p, i) => p.name === S.provinces[i].name && String(p.adj) === String(S.provinces[i].adj));
+// Gives the land of a save, and whether it still has to be written.
+async function findLand(id, S) {
+  if (!S.land) return { land: null, landKept: true }; // an older save, on the round island
+  try {
+    const land = fs.readFileSync(landFile(id), 'utf8');
+    if (fits(unpackLand(JSON.parse(land)), S)) return { land, landKept: true };
+  } catch { /* missing or damaged, so it is drawn again */ }
+  const land = await draw(S.land.seed, S.n, 1);
+  if (!fits(land, S)) throw new Error('The map of this save is lost, so it cannot be opened.');
+  return { land: JSON.stringify(land), landKept: false };
 }
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
@@ -165,7 +210,7 @@ function tick() {
 }
 
 function push(ws, forceUpdate = false) {
-  const base = { t: 'state', generation, seats: seatInfo(), started: !!room.state, pub: room.state && publicView(room.state) };
+  const base = { t: 'state', generation, seats: seatInfo(), started: !!room.state, drawing: room.drawing, pub: room.state && publicView(room.state) };
   const msg = ws.role === 'table'
     ? { ...base, saves: room.state ? undefined : listSaves(), host: ws.local, saveFailed }
     : { ...base, seat: ws.seat ?? null, me: room.state && ws.seat != null ? privateView(room.state, ws.seat) : null };
@@ -207,6 +252,7 @@ const HANDLERS = {
       save(); broadcast();
       return;
     }
+    settled();
     if (room.seats.length >= 5) throw new Error('The table is full.');
     const house = clean(m.house, 16), name = clean(m.name, 16);
     if (!house || !name) throw new Error('Enter your name and your house.');
@@ -220,6 +266,7 @@ const HANDLERS = {
   },
   leave(ws) {
     if (room.state || ws.seat == null) return;
+    settled();
     const gone = ws.seat;
     room.seats.splice(gone, 1);
     for (const w of sockets) if (w.seat === gone) w.seat = null; else if (w.seat > gone) w.seat--;
@@ -243,19 +290,19 @@ const HANDLERS = {
     broadcast();
     schedule();
   },
-  host(ws, m) {
+  async host(ws, m) {
     if (ws.role !== 'table' || !ws.local) throw new Error('Only the main computer can do that.');
     const f = Object.hasOwn(HOST, m.what) ? HOST[m.what] : null;
     if (!f) throw new Error('Unknown command.');
     if (room.state && m.generation !== generation) throw new Error('This game has changed.');
-    f(m);
-    broadcast();
+    try { await f(m); } finally { broadcast(); }
   },
 };
 
 const BOTS = [['Aldous', 'Morrow'], ['Ysolde', 'Vantry'], ['Radulf', 'Kerrane'], ['Sabine', 'Oxmoor'], ['Emeric', 'Dunleigh']];
 const HOST = {
   addBot() {
+    settled();
     if (room.state || room.seats.length >= 5) throw new Error('The table is full.');
     const [name, house] = BOTS.find(([, h]) => !room.seats.some((s) => s.house === h));
     const color = COLORS.find((c) => !room.seats.some((s) => s.color === c));
@@ -264,14 +311,20 @@ const HOST = {
   },
   removeSeat({ seat }) {
     if (room.state || !room.seats[seat]) return;
+    settled();
     room.seats.splice(seat, 1);
     for (const w of sockets) if (w.seat === seat) w.seat = null; else if (w.seat > seat) w.seat--;
   },
-  start({ minutes }) {
-    if (room.state) return;
+  async start({ minutes = SEASON_MINUTES.usual }) {
+    if (room.state || room.drawing) return;
     if (room.seats.length < 2) throw new Error('You need at least two lords. Add a computer lord to play alone.');
     if (room.seats.every((s) => s.bot)) throw new Error('At least one person has to join.');
-    room.state = createGame({ seed: crypto.randomInt(1, 2 ** 31 - 1), players: room.seats, minutes });
+    if (!SEASON_MINUTES.choices.includes(minutes)) throw new Error('Pick how long a season lasts.');
+    // The seed of the land is public. The game gets its own, or anybody could work out every secret and every roll.
+    const seed = () => crypto.randomInt(1, 2 ** 31 - 1);
+    const land = await draw(seed(), room.seats.length);
+    room.state = createGame({ seed: seed(), players: room.seats, minutes, land });
+    room.land = JSON.stringify(land);
     room.id = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
     generation = crypto.randomUUID();
     room.seen = new Set();
@@ -279,19 +332,22 @@ const HOST = {
     resetClock();
     save();
   },
-  load({ id }) {
+  async load({ id }) {
     if (!/^[a-z0-9-]+$/.test(String(id))) throw new Error('No such save.');
+    settled();
+    pause('Loading another game'); // its map may take a while to draw, and nothing may happen meanwhile
     saveBeforeLeaving();
     const s = JSON.parse(fs.readFileSync(path.join(SAVES, id + '.json'), 'utf8'));
     if (![1, 2].includes(s.state?.v) || s.id !== id) throw new Error('Unsupported save format.');
+    const found = await findLand(id, s.state);
     const legacy = s.state.v === 1;
     if (legacy) resumeLegacy(s.state);
     if (s.state.v === 2) { s.state.paused = true; s.state.pauseReason = 'Save loaded'; }
     room = { id: legacy ? id + '-' + crypto.randomBytes(3).toString('hex') : id,
-      state: s.state, seats: s.seats, seen: new Set() };
+      state: s.state, seats: s.seats, seen: new Set(), drawing: false, ...found };
     generation = crypto.randomUUID();
     resetClock();
-    if (legacy) save();
+    if (legacy) save(); else keepLand();
     for (const w of sockets) { w.seat = null; send(w, { t: 'rejoin' }); }
   },
   openSeat({ seat }) {
@@ -304,6 +360,7 @@ const HOST = {
   },
   pause() { pause('Host paused'); },
   resume() {
+    settled();
     if (!room.state?.paused || room.state.phase !== 'live') return;
     if (!attended()) throw new Error('Reconnect a player first.');
     room.state.paused = false;
@@ -313,7 +370,14 @@ const HOST = {
   },
   force() { if (room.state?.v === 1) { force(room.state); save(); } },
   save() { save(); },
-  quit() { saveBeforeLeaving(); room = freshRoom(); generation = crypto.randomUUID(); resetClock(); for (const w of sockets) w.seat = null; },
+  quit() {
+    settled();
+    saveBeforeLeaving();
+    room = freshRoom();
+    generation = crypto.randomUUID();
+    resetClock();
+    for (const w of sockets) w.seat = null;
+  },
 };
 
 const wss = new WebSocketServer({

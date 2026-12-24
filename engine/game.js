@@ -18,19 +18,22 @@ import { botOffer } from './envoy.js';
 
 export const COLORS = ['#a8232b', '#2456a6', '#d19a1c', '#2f7a4a', '#6d3b8c'];
 
-export function createGame({ seed, players, minutes = SEASON_MINUTES.usual }) {
+// `land` comes from engine/realm.js. Without one the game uses the round island of older saves.
+export function createGame({ seed, players, minutes = SEASON_MINUTES.usual, land = null }) {
   const n = players.length;
   if (n < 2 || n > 5) throw new Error('The game needs 2 to 5 lords.');
   if (!SEASON_MINUTES.choices.includes(minutes)) throw new Error('Pick how long a season lasts.');
-  const w = makeWorld(seed, n);
+  if (land && land.n !== n) throw new Error('That land was drawn for another number of lords.');
+  const w = land ?? makeWorld(seed, n);
   const S = {
     v: 2, seed, n, rng: seed ^ 0x2f6e2b1, ids: 0, turn: 0, season: 0, year: 1, phase: 'live',
     battles: [], prompts: [], offers: [], pacts: [], plots: [], truths: [],
     log: [], npcs: {}, armies: [], law: null, throne: { king: null, since: null, held: 0, defy: [], traitor: null, tribute: 1 },
     winner: null, players: [], provinces: [],
   };
+  if (land) S.land = { v: land.v, seed: land.seed, title: land.title };
   S.provinces = w.provinces.map((p) => ({
-    id: p.id, name: p.name, kind: p.kind, inner: !!p.inner, biome: p.biome, resource: p.resource, adj: p.adj, x: p.x, z: p.z,
+    id: p.id, name: p.name, kind: p.kind, inner: !!p.inner, biome: p.biome, resource: p.resource, adj: [...p.adj], x: p.x, z: p.z ?? p.y,
     homeOf: p.homeOf ?? null, owner: p.homeOf ?? null,
     pop: p.kind === 'capital' ? 14000 : p.kind === 'home' ? 9000 : ri(S, 32, 48) * 100,
     unrest: p.kind === 'home' ? 20 : 30,

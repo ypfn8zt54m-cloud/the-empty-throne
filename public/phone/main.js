@@ -9,7 +9,7 @@ import { G, $, me, pub, player, personById, esc, btn, act, submit, toast, answer
 import { PAGES, header, tabs, promptCard, readTip } from './pages.js';
 import { SHEETS } from './sheets.js';
 import { letter, tune, choose, seal } from './letter.js';
-import { tapped } from './map.js';
+import { tapped, fetchLand, followMap, unroll, moving, pan } from './map.js';
 
 const COLORS = ['#a8232b', '#2456a6', '#d19a1c', '#2f7a4a', '#6d3b8c'];
 const KEY = 'empty-throne-seat';
@@ -54,14 +54,17 @@ function receive(m) {
     online = true;
     G.S = m;
     syncClock(m.pub);
+    fetchLand();
     update();
   }
 }
 
 // Redrawing under a finger would swallow the tap, so wait until it lifts.
 let pressed = false, stale = false;
-function update() { if (pressed) stale = true; else draw(); }
-const lift = () => setTimeout(() => { pressed = false; if (stale) { stale = false; draw(); } }, 60);
+function update() { stale = true; catchUp(); }
+function catchUp() { if (stale && !pressed && !moving()) { stale = false; draw(); } }
+const lift = () => setTimeout(() => { pressed = false; catchUp(); }, 60);
+followMap({ ready: update, still: catchUp });
 document.addEventListener('pointerdown', () => { pressed = true; });
 document.addEventListener('pointerup', lift);
 document.addEventListener('pointercancel', lift);
@@ -85,6 +88,7 @@ function draw() {
   if (((ready && !wasMine) || asked) && navigator.userActivation?.hasBeenActive) navigator.vibrate?.([60, 60, 120]);
   wasMine = ready;
   $('app').innerHTML = `${header(online)}<main>${m.prompts.map(promptCard).join('')}${PAGES[tab]()}</main>${tabs(tab, badges)}`;
+  unroll();
   scrollTo(0, asked ? 0 : y);
   if (focus) $(focus)?.focus({ preventScroll: true });
   seenPrompt = Math.max(seenPrompt, newest);
@@ -162,6 +166,7 @@ function drawSheet(force) {
   if (!force && (G.busy || $('sheetBody').querySelector('input:focus,select:focus'))) return sheet === 'decree' ? tune() : undefined;
   const y = $('sheet').scrollTop, list = $('sheetBody').querySelector('.picker')?.scrollTop;
   $('sheetBody').innerHTML = sheet === 'decree' ? letter() : `<article class="dialog">${SHEETS[sheet]()}</article>`;
+  unroll();
   $('sheet').scrollTop = y;
   if (list) $('sheetBody').querySelector('.picker')?.scrollTo(0, list);
 }
@@ -205,6 +210,7 @@ const CLICK = {
   buyGrain: (d) => openSheet('market', { good: 'grain', qty: Number(d.v) }),
 
   decree: (d) => openDecree(d.v, d.id == null ? {} : d.v === 'march' ? { army: d.id } : { prov: d.id }),
+  pan: (d, b) => pan(b, Number(d.v)),
   marchTo: (d) => openDecree('march', { target: d.v }),
   choose: (d, b) => choose(d.v, b, drawSheet),
   replace() { G.F.choosing = true; drawSheet(true); },

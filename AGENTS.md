@@ -2,14 +2,14 @@
 
 Read this file first. It is meant to replace reading the whole codebase: find your task in "Where to change things", open only those files, and search for the symbol names given here.
 
-- Working on the 3D map? Also read `docs/map.md`.
+- Working on the map, on the big screen or the phone? Also read `docs/map.md`.
 - Want to know what is missing or untested? Read `docs/status.md`.
 - Why the game is the way it is: `GAME_DESIGN.md`. Items marked "(proposed)" were never confirmed by Gabriel, the owner.
 - Working on the phone screen? Start with the `public/phone/` rows below. Its look comes from Martin's demo in `docs/phone-redesign.html`. `CLAUDE_HANDOFF.md` explains that demo, and how the real-time version came about. It is a snapshot: where it disagrees with this file, this file wins.
 
 ## What this is
 
-A medieval strategy game for 2 to 5 friends in one room. One computer runs the server and shows a 3D map on a big screen. Each player's phone is a private screen that shows their secrets and sends their orders. The king is dead: take the capital, be crowned, survive four seasons.
+A medieval strategy game for 2 to 5 friends in one room. One computer runs the server and shows a map on a big screen, drawn like an old atlas. Every game is fought over a new land. Each player's phone is a private screen that shows their secrets and sends their orders. The king is dead: take the capital, be crowned, survive four seasons.
 
 Plain JavaScript ES modules, Node 20+, no build step, no framework, no TypeScript. Dependencies: `three`, `ws`, `qrcode` and three font packages. Ask Gabriel before adding another.
 
@@ -19,7 +19,7 @@ Plain JavaScript ES modules, Node 20+, no build step, no framework, no TypeScrip
 |---|---|
 | `npm install` then `npm start` | Runs the game. Big screen at http://localhost:4600, phone at http://localhost:4600/play |
 | `npm test` | Rules, secrecy, saves, server. Takes seconds. Must pass before a pull request |
-| `npm run balance` | Plays 160 games between computer lords. Run it after changing any number |
+| `npm run balance` | Plays 1200 games between computer lords on 48 new lands, in about 25 seconds. Run it after changing any number. `-- --lands=20`, `-- --games=50` and `-- --island` change what it plays |
 
 Set the `PORT` and `SAVES` environment variables to run a second copy without touching the real saves. Restart the server after editing `engine/`, `content/`, `shared/` or `server/`. Browser files only need a page reload.
 
@@ -31,6 +31,7 @@ phone  <--{t:'state', pub, me}-----  privateView(S, pid) \
 table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 ```
 
+- The land is drawn once, on the server, when the host begins. Every screen fetches the same one from `/land.json`. `S` keeps only its seed, its title and the provinces.
 - `S` is the entire game state: plain JSON, saved as is to `saves/`. No classes, functions, Dates, Maps or Sets inside it.
 - The server owns the truth. Browsers only draw what they receive and send requests.
 - The game runs in real time. Nobody has a turn: all lords act at once. `S.now` is played time in milliseconds, and `S.turn` counts seasons.
@@ -49,6 +50,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `content/people.js` | Names, roles, traits, wants, hint texts | `ROLES`, `TRAITS`, `WANTS`, `HINTS` |
 | `engine/core.js` | Helpers used by all rules | `rand`, `chance`, `pick`, `tell`, `log`, `ask`, `feel`, `wrong`, `record`, `makeNpc` |
 | `engine/game.js` | Setup, actions, seasons, economy | `createGame`, `act`, `advanceTo`, `settle`, `STEPS`, `books`, `forecast`, `applyEffects` |
+| `engine/realm.js` | Grows a new land from a seed: coast, mountains, rivers, borders, villages, roads, and who starts where | `growRealm`, `SHAPES`, `fairness` |
 | `engine/time.js` | Deadlines and the length of a season | `startClock`, `nextDueAt`, `DECISION` |
 | `engine/legacy.js` | Finishes old turn-based saves | `resumeLegacy` |
 | `engine/war.js` | Marching, battles, sieges, capture, crowning | `moveArmies`, `resolveBattle`, `runSieges`, `takeProvince`, `crown` |
@@ -57,22 +59,24 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `engine/envoy.js` | Computer lords: offers and broken oaths | `bargain`, `botOffer`, `cooling` |
 | `content/letters.js` | What computer lords write | `NOTES`, `COLD`, `REFUSALS` |
 | `engine/view.js` | Decides who may know what | `publicView`, `privateView` |
-| `server/index.js` | Web server, clock, seats, saving | `HANDLERS`, `HOST`, `MOUNTS`, `tick` |
+| `server/index.js` | Web server, clock, seats, saving | `HANDLERS`, `HOST`, `MOUNTS`, `tick`, `findLand`, `settled` |
+| `server/land.js` | Draws a land in the background, and throws away unfair ones | `drawLand`, `fairLand` |
 | `server/lan.js` | Finds the Wi-Fi address for the join code | `lanAddress` |
-| `shared/world.js` | Map layout from a seed, used by server and browser | `makeWorld`, `findPath`, `REGIONS` |
+| `shared/land.js` | The land as it travels to the screens and into the save | `packLand`, `unpackLand`, `cellOf` |
+| `shared/world.js` | Regions and marching routes. Also the round island of older saves | `REGIONS`, `findPath`, `makeWorld` |
 | `shared/emblems.js` | Shield emblems | `EMBLEMS`, `shieldSVG` |
 | `public/phone/main.js` | Phone: connection, drawing, joining, taps | `draw`, `openSheet`, `openDecree`, `CLICK` (buttons) |
 | `public/phone/pages.js` | Phone: the five tabs, warnings and first tips | `PAGES`, `TIPS`, `warnings`, `promptCard` |
 | `public/phone/sheets.js` | Phone: pop-ups, except decrees | `SHEETS` |
 | `public/phone/letter.js` | Phone: the royal decree letter and its seal | `TYPES`, `WRITE`, `trouble`, `seal` |
-| `public/phone/map.js` | Phone: the small ink map | `map`, `tapped` |
+| `public/phone/map.js` | Phone: the small ink map, which scrolls sideways | `map`, `tapped`, `fetchLand`, `unroll` |
 | `public/phone/art.js` | Phone: icons, faces of opinion, animations | `ICONS`, `faces`, `pressSeal` |
 | `public/phone/common.js` | Phone: shared state and helpers | `G`, `act`, `toast`, `esc` |
 | `public/clock.js` | Countdowns on both screens | `timer`, `syncClock` |
 | `public/connection.js` | Reconnecting, on both screens | `connectGame` |
 | `public/phone/portrait.js` | Draws faces as SVG | `portrait` |
 | `public/table/main.js` | Big screen: lobby, panels, news cards | `render`, `hud`, `news` |
-| `public/table/*.js` (others) | The 3D map | see `docs/map.md` |
+| `public/table/*.js` (others) | The drawn map, and the 3D table of the lobby and of older saves | see `docs/map.md` |
 
 ## Rules that must not be broken
 
@@ -92,7 +96,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 
 **New law.** Add it to `LAWS`, then make it do something: search `S.law?.id` in `engine/` for examples. A law with no code does nothing.
 
-**New building.** Add it to `BUILDINGS`. The phone's build menu picks it up by itself. Give it an effect by reading `v.b.yourBuilding` in `engine/`. To show it on the map, add it to `provinces` in `publicView`, to the `key` in `sync` (`public/table/scene.js`), and draw it in `public/table/build.js`.
+**New building.** Add it to `BUILDINGS`. The phone's build menu picks it up by itself. Give it an effect by reading `v.b.yourBuilding` in `engine/`. To show it on the map, add it to `provinces` in `publicView`, and draw it in `builtYards` and `drawYard` in `public/table/towns.js`.
 
 **New plot.** Add it to `PLOTS`, then handle its `type` in `resolve` in `engine/plots.js`. Leave clues with `record` and `evidence`, or it can never be solved. The phone menu picks it up by itself.
 
@@ -116,6 +120,9 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 
 - `S.provinces[0]` is always the capital. Much of the code relies on it.
 - Some numbers are written twice, in the engine and again in `public/phone/`: soldier, mercenary, feast and pardon costs (`letter.js`), the bribe price (`pages.js`), gift and persuasion costs (`sheets.js`), the 0.45 selling rate (`main.js` and `sheets.js`) and the five house colours (`main.js`). Change both. The "4 seasons" text is also written out in both interfaces.
+- `pub.seed` is the seed of the land, which everybody may know. `S.seed` is another number, and it would give away every secret and every roll. Never send it.
+- A drawn land is kept in `saves/<id>.land.json`. If that file is lost, the land is grown again from its seed, so changing `engine/realm.js` means such a save cannot be opened.
+- The phone waits with a redraw while the map moves under a finger. After writing any HTML with a map in it, call `unroll()`.
 - `B.` in `scene.js` is `build.js`. `U` is the set of values shared by the map shaders.
 - Timers belong in `timer()`, which updates by itself. Do not redraw a page or the map to move a clock.
 - The phone redraws the whole page on every update. Keep temporary form values in `G.F`, not in the page. While ink or wax is moving `G.busy` stops the redraw, so always clear it in a `finally`.

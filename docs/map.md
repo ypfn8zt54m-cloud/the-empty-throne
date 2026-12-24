@@ -1,6 +1,70 @@
-# The 3D map
+# The map
 
-No model files and no images: everything is generated from a seed and drawn with three.js. Fonts are the only outside assets.
+There are two maps. New games are fought over a **drawn land**, like a page from an old atlas. The lobby, and saves made before it, show the **3D table** with its round island. `S.land` tells them apart: older saves have none.
+
+No model files and no images. Everything comes from a seed, and fonts are the only outside assets. The idea came from watching Azgaar's Fantasy Map Generator, but no code or data of it is used.
+
+# The drawn land
+
+## From seed to screen
+
+```
+drawLand(seed, n)         server/land.js           in the background, when the host begins. Unfair lands are thrown away
+  -> growRealm(seed, n)   engine/realm.js          the land and everything on it
+  -> packLand(w)          shared/land.js           small enough to send and to save
+/land.json                server/index.js          the same text for every screen, kept in saves/<id>.land.json
+  -> unpackLand(d)        shared/land.js
+  -> makeAtlas(land)      public/table/atlas.js    once per game: outlines, woods, fields, bridges, places for names
+  -> paint(...)           public/table/paint.js    the still picture, only when the view or the realm changes
+  -> life(...)            public/table/life.js     all that moves, on every frame
+```
+
+| File in `public/table/` | Job |
+|---|---|
+| `drawn.js` | `DrawnMap`: camera, hands, and the pictures that slide under the camera |
+| `atlas.js` | `makeAtlas` and `gather` (who holds what) |
+| `paint.js` | `paint`, names, borders, fields, and `prepare` for pictures made ahead of time |
+| `ground.js` | Ground of each season, and the sea |
+| `stamps.js` | Trees, peaks, houses, drawn once and stamped many times |
+| `towns.js` | Castles, villages, buildings, siege camps |
+| `life.js` | Smoke, surf, ships, carts, herds, people, birds, weather, unrest |
+| `battle.js` | Battles and sieges |
+| `figures.js` | The little pictures of men, horses, ships and flags |
+| `tools.js` | Colours, curves and other small helpers |
+
+The phone draws its own small map from the same land, in `public/phone/map.js`.
+
+## The land
+
+The board is 1600 x 900 map units (`W`, `H`). Grids are 400 x 225 cells of 4 units (`GW`, `GH`, `CELL`), row by row. `cellOf(x, y)` gives the cell of a point.
+
+- `provinces`: `id`, `name`, `kind` (`capital`, `home` or `wild`), `homeOf`, `biome`, `resource`, `adj`, `x`, `y`. Id 0 is the capital, and homes follow. In `S` the `y` is called `z`.
+- `villages`: `x`, `y`, `province`, `kind`, `size` (1 to 3), `name`.
+- `rivers`: lists of `[x, y, water]`. `roads` and `tracks`: lists of `[x, y]`. One route may be made of several `roads`, some only 2 points long, but every pair of neighbours is joined.
+- `L`: about how far a cell is from the coast, above 0 on land. `E`: height from 0 to 1. `own`: which province. `main`: part of the big land, not an islet. `lake`.
+
+Everything here is public. Never put anything secret in it.
+
+Changing `growRealm` changes which land a seed gives. Saves are safe, because each has its land beside it, but one that has lost that file can no longer be opened.
+
+## Drawing
+
+- `paint` and `life` take a `view` of `{ x, y, z }`: the place of map point 0, 0 on the screen, and how many pixels a map unit takes.
+- The camera never waits for a picture. Finished ones are moved and stretched, and a new one is painted out of sight, one piece a frame. A piece needs `wide` in its view, or its names get the wrong size.
+- What a lord builds, a revolt, a siege or a new owner shows by itself, as long as it is in `pub.provinces`.
+- Movement must follow only from the time and fixed seeds, so that any moment can be drawn by itself.
+- Mountains are small on purpose: never wider than a castle. Gabriel asked for that.
+- Smoke keeps away from the names of towns (`at.nameBoxes`), and village names from windmills.
+
+## Speed
+
+The target is Intel Iris Xe graphics at 1600 x 900. Measured there: 60 frames per second at rest, about 50 in flight, and 5 seconds from "Begin" to the map.
+
+`window.table` is available in the browser console, for example `table.lookProvince(3)`, `table.overview()`, `table.fps`. `table.scale` is the sharpness of what moves, which drops first when the computer falls behind.
+
+# The 3D table
+
+Only for the lobby and for older saves. Do not build new things on it.
 
 ## From seed to screen
 
@@ -12,7 +76,7 @@ S.seed, S.n
   -> WarTable.sync(pub)    public/table/scene.js     castles, flags, sieges, seasons, on every update
 ```
 
-The server never sends terrain. It sends the seed, and the browser grows the same land from it.
+Here the server never sends terrain. It sends the seed, and the browser grows the same land from it.
 
 | File in `public/table/` | Job |
 |---|---|
@@ -44,24 +108,7 @@ The server never sends terrain. It sends the seed, and the browser grows the sam
 - `trees`: a list of `{ x, y, z, conifer, s, r, c }`.
 - `sample(name, x, z)`: reads `river`, `road`, `forest` or `farm`.
 
-## Making the map from real data
-
-The easiest route is to **replace only the heights** and keep the rest.
-
-1. In `growLand`, the first big loop sets `H[k]` for every cell. Read your height data there in place of the noise. Resample it to 512 x 512 and scale it: today, land by the shore is around 0.2 to 2, towns sit at 2.1 to 3.6, and trees stop at 9.5.
-2. Keep the flattening around towns (the lines using `near`, `flat` and `ph`), and keep towns above the sea. Castles, battles and roads need it.
-3. Rivers, roads, shading and trees are worked out from `H` afterwards, so they follow by themselves.
-
-**Moving towns or borders too** means changing `makeWorld` and `locate`. The rules use the same function for neighbours and marching distances, so this changes gameplay. Run the tests and `npm run balance`.
-
-Things to know first:
-
-- `makeWorld` is synchronous and runs in both Node and the browser. Data for it has to work in both, for example a JavaScript module in `shared/`. Data needed only by `growLand` can be fetched, because `growLand` is async.
-- The web server only sends the file types in `TYPES` and the folders in `MOUNTS`, both in `server/index.js`. PNG and JSON already work.
-- A save stores the seed and the provinces, not the terrain. Changing `makeWorld` makes the map disagree with old saves. If you do, store which generator a game uses in `S`, and keep the old one for old saves.
-- Only use data whose licence allows it to be published here, and note the source.
-
-## Speed
+## Speed of the 3D table
 
 The target is an ordinary laptop: Intel Iris Xe graphics, 1600 x 900, at about 40 frames per second or better. The picture lowers its own resolution when it falls behind (`tune` in `scene.js`), so check `table.scale` as well as `table.fps`.
 

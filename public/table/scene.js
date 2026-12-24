@@ -79,6 +79,18 @@ export class WarTable {
     r.setAnimationLoop(() => this.frame());
   }
 
+  // The drawn map takes over: draw nothing until this one is needed again.
+  rest(on) {
+    this.renderer.domElement.hidden = on;
+    this.renderer.setAnimationLoop(on ? null : () => this.frame());
+  }
+  // The first look at a game that was just built.
+  open(pub) {
+    this.synced = false; this.sync(pub);
+    this.camera.position.set(-60, 26, 74); this.controls.target.set(0, 4, 0);
+    if (this.battle) this.look(this.battle.cx, this.battle.cz, 27, 3.2, 7, 4.2); else this.overview(6);
+  }
+
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setPixelRatio(this.scale); this.renderer.setSize(w, h);
