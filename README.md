@@ -17,7 +17,7 @@ The host runs the game locally. Use **localhost** for the big screen so the host
 
 If the link does not open, check that both devices are on the same trusted network without guest isolation. Compare the address on the table with the PC's Wi-Fi IPv4 address in `ipconfig`. If Windows has multiple adapters, set `$env:LAN_IP` in PowerShell to the PC's desired IPv4 address before running `npm start`. The server uses only addresses assigned to the PC.
 
-Use **Menu → Pause** or **Resume** on the big screen. When every human player disconnects the game pauses. Reconnect a phone, then resume from the table. For a new device, use **Menu → Open seat** for that player only. The first person to claim it can see that house's secrets.
+Use **Menu → Pause** or **Resume** on the big screen. A phone has five seconds to reconnect before it appears away. If all humans are away, play pauses until a player returns. Host pauses and loaded games still require Resume. For a new device, use **Menu → Open seat** for that player only. The first person to claim it can see that house's secrets.
 
 The game saves in `saves/` after moves and timed events. Loaded games start paused. If the table warns that autosaving failed, keep the server running while it retries. Saves contain everyone's secrets.
 

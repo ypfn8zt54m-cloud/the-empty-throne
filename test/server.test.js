@@ -55,6 +55,11 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   table.send({ t: 'host', what: 'start' });
   await wait(250);
   assert.ok(a.state.started && a.state.me && b.state.me);
+  for (const phone of [a, b]) {
+    const { forecast, res } = phone.state.me;
+    assert.ok(forecast && Object.hasOwn(forecast, 'hungry'), 'the first phone menu needs a forecast');
+    for (const good of Object.keys(res)) assert.ok(Number.isFinite(forecast[good]), good);
+  }
   assert.equal(a.state.me.me, 0);
   assert.equal(table.state.me, undefined, 'the big screen must never see secrets');
 
@@ -198,4 +203,45 @@ test('overlapping battles finish across a season with a lost phone and EPERM on 
   await until(() => back.state.me.tax === 3 && !table.state.saveFailed);
   assert.equal(JSON.parse(fs.readFileSync(file)).state.turn, 1);
   assert.deepEqual(back.errors, []);
+});
+
+test('refresh restores a lone player, longer absence pauses until authenticated return', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-refresh-'));
+  const srv = await boot(dir);
+  const clients = [];
+  t.after(() => {
+    for (const c of clients) c.ws.terminate();
+    srv.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const table = await client('table'), first = await client('phone');
+  clients.push(table, first);
+  const host = what => table.send({ t: 'host', what, generation: table.state.generation });
+  first.send({ t: 'join', name: 'Ann', house: 'Ash' });
+  await until(() => first.token);
+  host('addBot');
+  host('start');
+  await until(() => first.state.started);
+  first.ws.terminate();
+  await wait(300);
+  assert.equal(table.state.seats[0].online, true);
+  assert.equal(table.state.pub.paused, false);
+  const next = await client('phone', first.token);
+  clients.push(next);
+  assert.equal(next.state.me.me, 0);
+  next.ws.terminate();
+  await until(() => table.state.pub.paused);
+  assert.equal(table.state.seats[0].online, false);
+  const unknown = await client('phone', 'wrong');
+  clients.push(unknown);
+  assert.equal(unknown.state.pub.paused, true);
+  const back = await client('phone', first.token);
+  clients.push(back);
+  assert.equal(back.state.pub.paused, false);
+  host('pause');
+  await until(() => back.state.pub.paused);
+  back.ws.terminate();
+  const paused = await client('phone', first.token);
+  clients.push(paused);
+  assert.equal(paused.state.pub.pauseReason, 'Host paused');
 });

@@ -91,7 +91,34 @@ function saveBeforeLeaving() {
 }
 
 const send = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
-const seatInfo = () => room.seats.map((s, i) => ({ i, name: s.name, house: s.house, color: s.color, emblem: s.emblem, bot: s.bot, open: !!s.open, online: s.bot || [...sockets].some((w) => w.seat === i) }));
+// Keep attendance through a page reload. Only a valid token restores seat access.
+const refreshing = new Map();
+function clearRefresh(i) {
+  clearTimeout(refreshing.get(i));
+  refreshing.delete(i);
+}
+function phoneReturned(i) {
+  clearRefresh(i);
+  if (room.state?.pauseReason === 'All players away') HOST.resume();
+}
+function disconnected(ws) {
+  tick();
+  sockets.delete(ws);
+  const i = ws.seat;
+  if (i != null && room.state && ![...sockets].some(w => w.seat === i)) {
+    clearRefresh(i);
+    const campaign = room;
+    refreshing.set(i, setTimeout(() => {
+      refreshing.delete(i);
+      if (campaign !== room) return;
+      tick();
+      if (!attended() && !refreshing.size) pause('All players away');
+      broadcast();
+    }, 5000));
+  }
+  broadcast();
+}
+const seatInfo = () => room.seats.map((s, i) => ({ i, name: s.name, house: s.house, color: s.color, emblem: s.emblem, bot: s.bot, open: !!s.open, online: s.bot || refreshing.has(i) || [...sockets].some((w) => w.seat === i) }));
 
 let generation = crypto.randomUUID();
 let wake, lastTick = 0, lastWall = 0, checkpoint = 0;
@@ -191,7 +218,7 @@ const HANDLERS = {
       ws.role = 'phone';
       console.log('Player connection established.');
       const i = typeof m.token === 'string' ? room.seats.findIndex((s) => s.token === m.token) : -1;
-      if (i >= 0) ws.seat = i;
+      if (i >= 0) { ws.seat = i; phoneReturned(i); }
     }
     broadcast();
   },
@@ -203,6 +230,7 @@ const HANDLERS = {
       const s = room.seats[m.seat];
       if (!Number.isInteger(m.seat) || !s?.open) throw new Error('Ask the host to open that seat first.');
       s.token = token; s.open = false; ws.seat = m.seat;
+      phoneReturned(ws.seat);
       send(ws, { t: 'token', token });
       save(); broadcast();
       return;
@@ -287,6 +315,7 @@ const HOST = {
     const legacy = s.state.v === 1;
     if (legacy) resumeLegacy(s.state);
     if (s.state.v === 2) { s.state.paused = true; s.state.pauseReason = 'Save loaded'; }
+    for (const i of refreshing.keys()) clearRefresh(i);
     room = { id: legacy ? id + '-' + crypto.randomBytes(3).toString('hex') : id,
       state: s.state, seats: s.seats, seen: new Set() };
     generation = crypto.randomUUID();
@@ -297,6 +326,7 @@ const HOST = {
   openSeat({ seat }) {
     const s = room.seats[seat];
     if (!s || s.bot) return;
+    clearRefresh(seat);
     s.open = true; s.token = null;
     for (const w of sockets) if (w.seat === seat) w.seat = null;
     if (!attended()) pause('All players away');
@@ -313,7 +343,7 @@ const HOST = {
   },
   force() { if (room.state?.v === 1) { force(room.state); save(); } },
   save() { save(); },
-  quit() { saveBeforeLeaving(); room = freshRoom(); generation = crypto.randomUUID(); resetClock(); for (const w of sockets) w.seat = null; },
+  quit() { saveBeforeLeaving(); for (const i of refreshing.keys()) clearRefresh(i); room = freshRoom(); generation = crypto.randomUUID(); resetClock(); for (const w of sockets) w.seat = null; },
 };
 
 const wss = new WebSocketServer({
@@ -325,7 +355,7 @@ wss.on('connection', (ws, req) => {
   ws.local = isLocal(req); ws.seat = null; ws.alive = true;
   sockets.add(ws);
   ws.on('pong', () => { ws.alive = true; });
-  ws.on('close', () => { tick(); sockets.delete(ws); if (!attended()) pause('All players away'); broadcast(); });
+  ws.on('close', () => disconnected(ws));
   ws.on('error', () => {});
   ws.on('message', async (raw) => {
     let m;

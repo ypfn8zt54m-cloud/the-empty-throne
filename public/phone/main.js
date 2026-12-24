@@ -18,12 +18,18 @@ let seatToken;
 const store = {
   get() {
     if (seatToken !== undefined) return seatToken;
-    try { return localStorage.getItem(KEY); } catch { return null; }
+    try { seatToken = localStorage.getItem(KEY); } catch {
+      try { seatToken = sessionStorage.getItem(KEY); } catch { /* Memory only. */ }
+    }
+    return seatToken ?? null;
   },
   set(value) {
     seatToken = value;
     try { if (value) localStorage.setItem(KEY, value); else localStorage.removeItem(KEY); }
-    catch { /* Still reconnect during this page's lifetime. */ }
+    catch {
+      try { if (value) sessionStorage.setItem(KEY, value); else sessionStorage.removeItem(KEY); }
+      catch { /* Memory only. */ }
+    }
   },
 };
 
@@ -54,7 +60,12 @@ function receive(m) {
     online = true;
     G.S = m;
     syncClock(m.pub);
-    update();
+    // A lobby tap cannot be completed on the next screen. Never defer a
+    // screen change while waiting for a pointerup that may have been lost.
+    if (m.started !== S?.started || m.generation !== S?.generation || m.seat !== S?.seat) {
+      pressed = stale = false;
+      draw();
+    } else update();
   }
 }
 
@@ -77,7 +88,10 @@ function draw() {
     $('app').innerHTML = `<div class="cover"><div class="banner tall">${sigil(s.emblem, 96)}</div><h1>House ${esc(s.house)}</h1><p>You are at the table, ${esc(s.name)}.</p><p>The game begins on the big screen. Keep this phone to yourself.</p>${btn('leave', 'Change my house')}</div>`;
     return;
   }
-  if (!me()) return;
+  if (!me()?.forecast) {
+    $('app').innerHTML = '<div class="cover"><h1>Game update needed</h1><p>The table sent incomplete house data. Ask the host to save the game and restart the server, then refresh this page.</p></div>';
+    return;
+  }
   const m = me(), y = scrollY, focus = document.activeElement?.id, ready = m.canOrder && !m.decree;
   const newest = Math.max(0, ...m.prompts.map((q) => q.id)), asked = newest > seenPrompt;
   const badges = { news: tab === 'news' ? 0 : m.inbox.filter((i) => i.id > seenInbox).length, lords: m.offers.filter((o) => o.to === m.me).length };

@@ -8,6 +8,7 @@
 *{box-sizing:border-box;margin:0;min-width:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html{background:var(--base);color:var(--cream);font:18px/1.3 var(--body)}
+html{overscroll-behavior-y:none}
 body{isolation:isolate;min-height:100dvh;overscroll-behavior:none}
 body:before{content:'';position:fixed;inset:0;background:url(/phone/wall.svg) center/340px 162px;z-index:-1}
 h1,h2,h3,b,strong{font:400 1em/1.12 var(--serif)}i{font:italic 1em/1.25 var(--serif)}em{font-style:normal;color:var(--gold)}small{font-size:16px}
