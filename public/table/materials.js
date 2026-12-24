@@ -116,7 +116,9 @@ export function landMaterial(land) {
       // Ownership painted along the borders
       { vec2 ip=uv0*1023., ib=floor(ip), iw=smoothstep(0.,1.,ip-ib); int id=idAt(ib+floor(ip-ib+.5));
         vec4 o=mix(mix(own(ib),own(ib+vec2(1,0)),iw.x),mix(own(ib+vec2(0,1)),own(ib+vec2(1,1)),iw.x),iw.y); o.rgb/=max(o.a,.001); float land=smoothstep(.0,.3,y); float d=A.a*8.;
-        float band=(smoothstep(4.2,.1,d)*.46+.07)*(1.-rk*.45); float ln=smoothstep(.46,.26,d);
+        float band=(smoothstep(4.2,.1,d)*.46+.07)*(1.-rk*.45);
+        float aa=clamp(.5*fwidth(d),.10,.36);
+        float ln=1.-smoothstep(.36-aa,.36+aa,d);
         vec3 tint=o.rgb*(.55+.75*dot(col,vec3(.33)) *3.);
         col=mix(col,tint,band*o.a*land*(1.-gRiver*.7));
         vec3 lc=mix(vec3(.045,.03,.02),o.rgb*.85,o.a); float dash=o.a>.5?1.:step(.42,fract((vW.x+vW.z)*.55));

@@ -63,6 +63,8 @@ export async function growLand(world, progress = () => {}) {
       const detail = (1 + r * 0.18) * mask * ridge * (0.25 + e) + Math.max(0, hills) * h * 0.44;
       let y = 0.15 + 0.65 * smooth(0, 3, shore)
         + inland * (e * (5 + 7 * e) + detail * open);
+      // Halve the rise above the foothills before blending in flat town sites.
+      if (y > 3) y = 3 + (y - 3) * 0.5;
       const flat = 1 - smooth(0, 5, near);
       const ph = site.kind === 'capital' ? 3.6 : site.kind === 'home' ? 2.9 : 2.1;
       y = lerp(y, ph, flat);

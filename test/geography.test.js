@@ -1,10 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorld, findPath } from '../shared/world.js';
-import { pad, SHAPES } from '../shared/geography.js';
+import { pad, SHAPES, N, xOf, zOf } from '../shared/geography.js';
 import { growLand } from '../public/table/land.js';
-import { packLand, unpackLand } from '../shared/land.js';
+import { packLand, unpackLand, worldFrom } from '../shared/land.js';
 import { createGame, COLORS } from '../engine/game.js';
+
+test('a diagonal province boundary stays smooth between ownership cells', () => {
+  const main = new Uint8Array(N).fill(1);
+  const own = main.map((_, c) => xOf(c) > zOf(c) ? 1 : 0);
+  const { locate } = worldFrom({ provinces: [] }, { main, own });
+  for (let z = -2; z <= 2; z += 0.05) {
+    const x = z + 0.5;
+    assert.equal(locate(x - 0.05, z).id, 0);
+    assert.equal(locate(x + 0.05, z).id, 1);
+    assert.ok(locate(x, z).edge < 0.025);
+  }
+});
 
 test('engine and both displays reproduce the same terrain-first layout', () => {
   const seed = 53, n = 4; // A narrow Inner Sea layout that used to fail to find four valid homes.
