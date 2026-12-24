@@ -54,11 +54,6 @@ export function map(key, { from = null, to = null } = {}) {
     const route = roads.find((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
     return route.a === a ? route.points : [...route.points].reverse();
   }).map(([x, z]) => [at(x), at(z)].map((v) => v.toFixed(1)).join()).join(' ');
-  // A dot for every village, or a cross where one burned.
-  const huts = P.map((v) => villagesOf(v.id).map(({ id, x, z, size }) => {
-    const [cx, cy] = [at(x), at(z)].map((q) => Number(q.toFixed(1)));
-    return v.burnt?.some((b) => b.id === id) ? `<path class="ash" d="M${cx - 2.6} ${cy - 2.6}l5.2 5.2m0-5.2l-5.2 5.2"/>` : `<circle class="hut" cx="${cx}" cy="${cy}" r="${0.9 + size * 0.25}"/>`;
-  }).join('')).join('');
   const camps = [...new Set(m.armies.filter((a) => a.status !== 'march').map((a) => a.loc))];
   const marks = P.map((v) => {
     const [x, y] = spot(v.id), lord = pub().players.find((p) => p.home === v.id);
@@ -66,11 +61,8 @@ export function map(key, { from = null, to = null } = {}) {
       : icon(v.kind === 'capital' ? 'crown' : GOOD_ICON[v.resource] ?? 'coins', v.kind === 'capital' ? 25 : 14).replace('<svg ', `<svg x="${x - (v.kind === 'capital' ? 12.5 : 7)}" y="${y - (v.kind === 'capital' ? 25 : 15)}" `);
     return `${sign}<text x="${x}" y="${y + 9}">${esc(v.name)}</text>${v.siege ? icon('fire', 15).replace('<svg ', `<svg class="fire" x="${x + 9}" y="${y - 22}" `) : ''}${camps.includes(v.id) ? icon('flag', 15).replace('<svg ', `<svg class="camp" x="${x - 25}" y="${y - 21}" `) : ''}`;
   }).join('');
-  return `<div class="map" data-map="${key}"><svg viewBox="0 0 ${SIZE} ${SIZE}" role="img" aria-label="Map of the realm"><image href="${paint(to)}" width="${SIZE}" height="${SIZE}"/>${road ? `<polyline class="halo" points="${road}"/><polyline class="road" points="${road}"/>` : ''}${huts}${marks}</svg></div>`;
+  return `<div class="map" data-map="${key}"><svg viewBox="0 0 ${SIZE} ${SIZE}" role="img" aria-label="Map of the realm"><image href="${paint(to)}" width="${SIZE}" height="${SIZE}"/>${road ? `<polyline class="halo" points="${road}"/><polyline class="road" points="${road}"/>` : ''}${marks}</svg></div>`;
 }
-
-// The villages of a territory: { id, name, kind, size, x, z }.
-export const villagesOf = (prov) => (G.S.world?.villages ?? []).flatMap((v, id) => (v.province === prov ? [{ id, ...v }] : []));
 
 // The territory under a tap, or null for the sea.
 export function tapped(e, el) {

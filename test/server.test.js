@@ -7,6 +7,9 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { createGame, advanceTo, COLORS } from '../engine/game.js';
 import { lanAddress } from '../server/lan.js';
+import { landHash } from '../server/land.js';
+import { makeWorld } from '../shared/world.js';
+import { matchesLand, packLand } from '../shared/land.js';
 
 const PORT = 4711, SAVES = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-'));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,7 +28,7 @@ function client(role, token, opts, address = '127.0.0.1') {
   let seq = 0;
   c.act = (a, n = ++seq) => c.send({ t: 'act', a, n, generation: c.state.generation, client: 'test' });
   c.ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === 'join') c.join = m; if (m.t === 'state') c.state = m; if (m.t === 'error') c.errors.push(m.text); if (m.t === 'token') c.token = m.token; });
-  return new Promise((r, x) => { c.ws.on('open', async () => { c.send({ t: 'hello', role, token }); for (let i = 0; i < 100 && !(c.state && (role !== 'table' || c.join)); i++) await wait(50); await wait(70); r(c); }); c.ws.on('error', x); });
+  return new Promise((r, x) => { c.ws.on('open', async () => { c.send({ t: 'hello', role, token }); await wait(120); r(c); }); c.ws.on('error', x); });
 }
 
 test('a table with two phones, a restart and a nosy neighbour', async (t) => {
@@ -34,6 +37,8 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
 
   const table = await client('table');
   const url = new URL(table.join.url);
+  const mapUrl = new URL('/land.json', url);
+  assert.equal((await fetch(mapUrl)).status, 404);
   assert.equal(url.pathname, '/play');
   assert.ok(table.join.qr.includes('<svg'));
   assert.match(await (await fetch(new URL('/health', url))).text(), /The Empty Throne is reachable/);
@@ -53,7 +58,26 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   await wait(100);
   assert.ok(!a.state.started && a.errors.length === 1);
   table.send({ t: 'host', what: 'start' });
-  await wait(250);
+  table.send({ t: 'host', what: 'addBot' });
+  await until(() => a.state.started && b.state.started && table.state.started);
+  assert.equal(table.state.seats.length, 2);
+  assert.match(table.errors[0], /map is being prepared/);
+  assert.equal(table.state.drawing, false);
+  const response = await fetch(mapUrl);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const text = await response.text(), land = JSON.parse(text);
+  assert.equal(land.seed, a.state.pub.seed);
+  assert.equal(land.seed, table.state.pub.seed);
+  assert.deepEqual(land.provinces.map(p => p.adj), table.state.pub.provinces.map(p => p.adj));
+  assert.ok(!text.includes(a.token) && !text.includes(b.token));
+  assert.doesNotMatch(text, /"owner"|"garrison"|"token"|"rng"|"commands"|"players"/);
+  assert.ok(!JSON.stringify(a.state).includes(land.height));
+  const mapFile = fs.readdirSync(SAVES).find(f => f.endsWith('.land.json'));
+  assert.equal(fs.readFileSync(path.join(SAVES, mapFile), 'utf8') === text, true);
+  const saved = JSON.parse(fs.readFileSync(path.join(SAVES, mapFile.replace('.land.json', '.json')), 'utf8'));
+  assert.equal(landHash(text), saved.landHash);
+  assert.ok(matchesLand(land, saved.state));
+  const stamp = fs.statSync(path.join(SAVES, mapFile)).mtimeMs;
   assert.ok(a.state.started && a.state.me && b.state.me);
   for (const phone of [a, b]) {
     const { forecast, res } = phone.state.me;
@@ -106,11 +130,15 @@ test('a table with two phones, a restart and a nosy neighbour', async (t) => {
   // Restart, load, and everybody gets their own seat back
   const turn = a.state.pub.turn, res = JSON.stringify(now.state.me.res);
   await wait(1700);
+  assert.equal(fs.statSync(path.join(SAVES, mapFile)).mtimeMs, stamp);
   srv.kill(); await wait(400);
   srv = await boot();
   const table2 = await client('table');
   assert.equal(table2.state.saves.length, 1);
-  table2.send({ t: 'host', what: 'load', id: table2.state.saves[0].id }); await wait(250);
+  table2.send({ t: 'host', what: 'load', id: table2.state.saves[0].id });
+  await until(() => table2.state.started);
+  assert.equal(landHash(await (await fetch(mapUrl)).text()), landHash(text));
+  assert.equal((await fetch(mapUrl + '?generation=' + table.state.generation)).status, 404);
   const again = await client('phone', now.token);
   assert.equal(again.state.me.me, i);
   assert.equal(again.state.pub.turn, turn);
@@ -148,7 +176,9 @@ test('overlapping battles finish across a season with a lost phone and EPERM on 
   advanceTo(S, 58000);
   assert.equal(S.battles.length, 2);
   const file = path.join(dir, 'match.json');
-  fs.writeFileSync(file, JSON.stringify({ id: 'match', seats, state: S }));
+  const terrain = JSON.stringify(packLand(makeWorld(S.landSeed, seats.length)));
+  fs.writeFileSync(path.join(dir, 'match.land.json'), terrain);
+  fs.writeFileSync(file, JSON.stringify({ format: 3, id: 'match', seats, state: S, landHash: landHash(terrain) }));
   // Inject the Windows rename error in this child only, after the temp write.
   const lock = path.join(dir, 'locked');
   const preload = `
@@ -244,4 +274,84 @@ test('refresh restores a lone player, longer absence pauses until authenticated 
   const paused = await client('phone', first.token);
   clients.push(paused);
   assert.equal(paused.state.pub.pauseReason, 'Host paused');
+});
+
+test('old saves stay hidden, missing maps recover and mismatched saves never replace a running game', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-land-'));
+  const seats = [0, 1].map(i => ({ name: 'P' + i, house: 'House' + i, color: COLORS[i], emblem: i, token: 'seat' + i }));
+  const land = packLand(makeWorld(121, 2)), state = createGame({ seed: 98765, players: seats, land });
+  const save = { id: 'keep', format: 3, savedAt: Date.now(), seats, state, landHash: landHash(JSON.stringify(land)) };
+  const put = (id, data) => fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify(data));
+  put('old', { id: 'old', seats, state });
+  put('keep', save); // Missing companion must be regenerated and persisted.
+  const wrong = structuredClone(save);
+  wrong.id = 'wrong';
+  wrong.state.provinces[0].x++;
+  put('wrong', wrong);
+  put('wrong.land', land);
+  const srv = await boot(dir);
+  const table = await client('table');
+  t.after(() => { table.ws.terminate(); srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const load = id => table.send({ t: 'host', what: 'load', id, generation: table.state.generation });
+  assert.deepEqual(table.state.saves.map(s => s.id).sort(), ['keep', 'wrong']);
+  load('old');
+  await until(() => table.errors.length === 1);
+  assert.match(table.errors[0], /Unsupported save/);
+  assert.equal(table.state.started, false);
+  load('keep');
+  await until(() => table.state.started);
+  assert.equal(table.state.pub.seed, land.seed);
+  assert.notEqual(table.state.pub.seed, state.seed);
+  assert.equal(landHash(fs.readFileSync(path.join(dir, 'keep.land.json'))), save.landHash);
+  const generation = table.state.generation;
+  load('wrong');
+  await until(() => table.errors.length === 2);
+  assert.match(table.errors[1], /does not match/);
+  assert.equal(table.state.generation, generation);
+  assert.equal(table.state.drawing, false);
+  assert.equal(table.state.started, true);
+  assert.equal(table.state.pub.paused, true);
+});
+
+test('a locked terrain file blocks leaving until the map and first checkpoint are saved', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-first-save-'));
+  const lock = path.join(dir, 'locked');
+  fs.writeFileSync(lock, '');
+  const preload = `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const rename = fs.renameSync;
+    fs.renameSync = (src, dest) => {
+      if (dest.endsWith('.land.json') && fs.existsSync(path.join(process.env.SAVES, 'locked'))) {
+        throw Object.assign(new Error('File locked'), { code: 'EPERM' });
+      }
+      return rename(src, dest);
+    };
+  `;
+  const srv = await boot(dir, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);
+  const table = await client('table'), phone = await client('phone');
+  t.after(() => {
+    table.ws.terminate(); phone.ws.terminate(); srv.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const host = what => table.send({ t: 'host', what, generation: table.state.generation });
+  phone.send({ t: 'join', name: 'Ann', house: 'Ash' });
+  await until(() => phone.token);
+  host('addBot');
+  host('start');
+  await until(() => table.state.started && table.state.saveFailed);
+  assert.ok(!fs.readdirSync(dir).some(f => f.endsWith('.json')));
+  host('quit');
+  await until(() => table.errors.length > 0);
+  assert.match(table.errors[0], /Save failed/);
+  assert.ok(table.state.started);
+  fs.unlinkSync(lock);
+  await until(() => !table.state.saveFailed);
+  const file = fs.readdirSync(dir).find(f => /^[a-z0-9-]+\.json$/.test(f));
+  const save = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  assert.equal(landHash(fs.readFileSync(path.join(dir, save.id + '.land.json'))), save.landHash);
+  host('quit');
+  await until(() => !table.state.started);
+  assert.equal(table.state.saves.length, 1);
+  assert.equal((await fetch(new URL('/land.json', table.join.url))).status, 404);
 });

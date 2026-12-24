@@ -9,7 +9,6 @@ import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
 import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
 import { nextDueAt } from '../engine/time.js';
-import { settleVillages } from '../engine/raid.js';
 import { SEASON_MINUTES } from '../content/rules.js';
 import { drawLand, landHash, restoreLand } from './land.js';
 import { publicView, privateView } from '../engine/view.js';
@@ -359,7 +358,6 @@ const HOST = {
     catch { throw new Error('Could not read that save.'); }
     if (!supported(s, id)) throw new Error('Unsupported save format.');
     const land = await restoreLand(landFile(id), s);
-    settleVillages(s.state, JSON.parse(land.text)); // a save from before villages could burn
     // Map recovery can take long enough for a live campaign to advance.
     if (room.state && room.id !== id) saveBeforeLeaving();
     s.state.paused = true; s.state.pauseReason = 'Save loaded';

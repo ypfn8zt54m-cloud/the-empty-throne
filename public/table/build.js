@@ -202,64 +202,6 @@ export function village(seed, { walls, size, color, gate, church, market, resour
   return k;
 }
 
-// ---- small villages out in the country
-const LIVING = { farming: 'grain', mill: 'grain', herding: 'horses', logging: 'timber', mining: 'iron' };
-
-// Where everything stands, so that the ruins lie exactly where the houses were.
-function plots(seed, size) {
-  const rnd = mulberry(seed), list = [], work = rnd() * 6.283, clear = [[Math.cos(work) * 1.45, Math.sin(work) * 1.45, 1.15]];
-  if (size > 2) clear.push([0, 0, 0.75]);
-  for (let tries = 0, n = 4 + size * 3; list.length < n && tries < 200; tries++) {
-    const a = rnd() * 6.283, r = 0.35 + rnd() * (1.15 + size * 0.22), x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (clear.some((q) => Math.hypot(q[0] - x, q[1] - z) < q[2])) continue;
-    clear.push([x, z, 0.58]);
-    list.push({ x, z, ry: -a + (rnd() < 0.7 ? Math.PI / 2 : 0) + (rnd() - 0.5) * 0.6, s: 0.72 + rnd() * 0.26 });
-  }
-  return { list, work, rnd };
-}
-
-export function hamlet(seed, { kind, size }) {
-  const k = new Kit(), { list, work, rnd } = plots(seed, size);
-  for (const h of list) k.house(h.x, h.z, h.ry, h.s, rnd);
-  if (size > 2) k.church(0, 0, work, 0.55);
-  k.at(Math.cos(work) * 1.45, 0, Math.sin(work) * 1.45, -work, () => {
-    if (kind !== 'fishing') { k.at(0, 0, 0, 0, () => prop(k, LIVING[kind], 0.72, rnd)); return; }
-    // Nets on racks, and boats pulled up on the grass.
-    for (let i = 0; i < 3; i++) {
-      for (const e of [-0.3, 0.3]) k.box(0.04, 0.36, 0.04, -0.4 + i * 0.32, 0, e, C.timber);
-      k.box(0.03, 0.03, 0.7, -0.4 + i * 0.32, 0.34, 0, C.timber);
-      k.box(0.012, 0.24, 0.52, -0.4 + i * 0.32, 0.1, 0, [0.2, 0.17, 0.12]);
-    }
-    for (const e of [-1, 1]) k.add(new THREE.SphereGeometry(0.3, 10, 5, 0, 6.283, 0, Math.PI / 2), 0.55, 0, e * 0.36, C.timber.map((v) => v * 1.7), { s: [1.4, 0.5, 0.5], ry: e * 0.3 });
-  });
-  return k;
-}
-
-// What the fire leaves: stumps of walls, leaning beams, and the chimneys, which are stone.
-export function ruins(seed, { size }) {
-  const k = new Kit(), { list, rnd } = plots(seed, size), soot = [0.022, 0.019, 0.017];
-  for (const h of list) k.at(h.x, 0, h.z, h.ry, () => {
-    const w = 0.42 * h.s, d = 0.66 * h.s;
-    for (const [x, z, ww, dd] of [[w / 2, 0, 0.05, d], [-w / 2, 0, 0.05, d], [0, d / 2, w, 0.05], [0, -d / 2, w, 0.05]]) if (rnd() < 0.8) k.box(ww, 0.06 + rnd() * 0.16, dd * (0.5 + rnd() * 0.5), x, -0.03, z, soot);
-    for (let i = 0; i < 3; i++) k.box(0.035, 0.3 + rnd() * 0.24, 0.035, (rnd() - 0.5) * w, -0.03, (rnd() - 0.5) * d, soot, { rx: (rnd() - 0.5) * 1.3, rz: (rnd() - 0.5) * 1.3 });
-    if (rnd() < 0.55) k.box(0.1, 0.34 + rnd() * 0.16, 0.1, w * 0.2, 0, d * 0.22, C.dark);
-  });
-  if (size > 2) { k.box(0.36, 0.3, 0.75, 0, 0, 0, C.dark); k.box(0.24, 0.75, 0.24, 0, 0, 0.45, C.dark); }
-  return k;
-}
-
-// A horse and its rider, facing +x. White parts take the colour of the house.
-export function riderGeometry() {
-  const k = new Kit(), w = [1, 1, 1], horse = [0.1, 0.055, 0.03];
-  k.box(0.3, 0.12, 0.1, 0, 0.15, 0, horse); k.box(0.07, 0.19, 0.065, 0.16, 0.21, 0, horse, { rz: -0.5 }); k.box(0.14, 0.06, 0.055, 0.25, 0.37, 0, horse, { rz: -0.4 });
-  k.box(0.1, 0.03, 0.03, -0.19, 0.2, 0, horse, { rz: 0.7 });
-  for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) k.box(0.028, 0.17, 0.028, a * 0.115, 0, b * 0.032, horse, { rz: a * 0.25 });
-  k.box(0.2, 0.05, 0.115, 0, 0.225, 0, w); k.box(0.085, 0.17, 0.09, 0, 0.26, 0, w);
-  k.add(new THREE.IcosahedronGeometry(0.045, 0), 0.005, 0.475, 0, C.steel);
-  k.box(0.013, 0.3, 0.013, 0.07, 0.3, 0.075, C.timber);
-  return mergeGeometries(k.parts);
-}
-
 function prop(k, kind, s, rnd) {
   if (kind === 'iron' || kind === 'silver') {
     const ore = kind === 'iron' ? [0.24, 0.12, 0.08] : [0.55, 0.56, 0.6];
@@ -299,6 +241,24 @@ export function sails() {
     k.add(new THREE.BoxGeometry(0.03, 0.95, 0.03), 0, Math.cos(a) * 0.47, Math.sin(a) * 0.47, C.timber, { rx: a });
     k.add(new THREE.BoxGeometry(0.012, 0.72, 0.2), 0.01, Math.cos(a) * 0.55 - Math.sin(a) * 0.1, Math.sin(a) * 0.55 + Math.cos(a) * 0.1, C.cloth, { rx: a });
   });
+  return k.mesh();
+}
+
+// All crossings share a mesh. Tilt the deck between the two banks.
+export function bridges(crossings) {
+  const k = new Kit();
+  for (const { x, z, angle, length, y0, y1 } of crossings) {
+    const span = Math.hypot(length, y1 - y0), rz = Math.atan2(y1 - y0, length);
+    k.at(x, (y0 + y1) / 2, z, -angle, () => {
+      k.box(span + 0.18, 0.13, 0.84, 0, 0, 0, C.timber, { rz });
+      for (const side of [-0.37, 0.37]) {
+        k.box(span, 0.06, 0.06, 0, 0.34, side, C.timber, { rz });
+        for (const t of [-0.45, 0, 0.45]) {
+          k.box(0.08, 0.95, 0.08, t * length, t * (y1 - y0) - 0.56, side, C.timber);
+        }
+      }
+    });
+  }
   return k.mesh();
 }
 

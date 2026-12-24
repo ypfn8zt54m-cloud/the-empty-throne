@@ -55,7 +55,7 @@ export const SHEETS = {
     const m = me();
     return `${head('Your lands')}${m.lands.map((v) => `<div class="land"><div class="town"><h3>${esc(v.name)}</h3>${v.resource ? good(v.resource === 'silver' ? 'gold' : v.resource, 32) : icon('crown', 32)}</div>
       <div class="stats">${stat('court', 'People', v.pop.toLocaleString('en-US'))}${stat('shield', 'Guards', v.garrison)}${stat('fire', 'Unrest', unrest(v.unrest), v.unrest > 62)}</div>
-      <p>${Object.entries(v.b).filter(([, n]) => n).map(([k, n]) => `${BUILDINGS[k].label} ${n}`).join(' · ') || 'Nothing built yet'}</p>${v.burnt.length ? `<p><b>${v.burnt.length} of ${v.villages} villages burned.</b> ${v.burnt.map(esc).join(', ')}. People come back once the land is quiet.</p>` : ''}${v.siege ? siegeDef(v) : btn('decree', `${icon('hammer', 20)}Build here`, '', `data-v="build" data-id="${v.id}"`)}</div>`).join('<div class="ruleline"></div>') || '<p>You have no land left.</p>'}`;
+      <p>${Object.entries(v.b).filter(([, n]) => n).map(([k, n]) => `${BUILDINGS[k].label} ${n}`).join(' · ') || 'Nothing built yet'}</p>${v.siege ? siegeDef(v) : btn('decree', `${icon('hammer', 20)}Build here`, '', `data-v="build" data-id="${v.id}"`)}</div>`).join('<div class="ruleline"></div>') || '<p>You have no land left.</p>'}`;
   },
 
   opinion() {

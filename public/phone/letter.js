@@ -1,13 +1,13 @@
 // The royal decree: a letter that is chosen, written, sealed and sent.
 import { findPath, SEASONS } from '/shared/world.js';
-import { BUILDINGS, PLOTS, RAID } from '/content/rules.js';
+import { BUILDINGS, PLOTS } from '/content/rules.js';
 import { timer } from '/clock.js';
 import { icon, sigil, animate, wait, spark, flyTitle, writeInk, pressSeal, sendOff } from './art.js';
-import { map, villagesOf } from './map.js';
+import { map } from './map.js';
 import { about } from './pages.js';
 import { G, $, me, pub, player, prov, house, title, esc, plural, btn, price, select, act, toast } from './common.js';
 
-const TYPES = [['raise', 'Raise soldiers', 'war'], ['build', 'Build', 'hammer'], ['march', 'March', 'flag'], ['raid', 'Burn villages', 'fire'], ['plot', 'Plot', 'plot'], ['feast', 'Hold a feast', 'feast'], ['pardon', 'Open the granaries', 'grain'], ['hire', 'Hire mercenaries', 'coins']];
+const TYPES = [['raise', 'Raise soldiers', 'war'], ['build', 'Build', 'hammer'], ['march', 'March', 'flag'], ['plot', 'Plot', 'plot'], ['feast', 'Hold a feast', 'feast'], ['pardon', 'Open the granaries', 'grain'], ['hire', 'Hire mercenaries', 'coins']];
 const NONE = [['', 'Nobody']];
 const camps = () => me().armies.filter((a) => a.status === 'camp');
 const pickLand = () => { const L = me().lands; return L.find((v) => v.id === Number(G.F.prov)) ?? L.find((v) => v.id === me().home) ?? L[0]; };
@@ -54,23 +54,6 @@ const WRITE = {
       order: { type: 'march', army: a.id, target: to?.id, general: g?.id ?? null, lead, feint }, done: 'They march tonight. Keep your face still.',
     };
   },
-  raid() {
-    const F = G.F, m = me(), A = camps(), a = A.find((x) => x.id === Number(F.army)) ?? A[0];
-    if (!a) return { fields: '', text: 'Send riders with torches.', cost: {}, note: '', block: 'You have no army ready to ride. Raise soldiers first. They are ready in one full season.' };
-    const to = F.target === '' || F.target == null || Number(F.target) === a.loc ? null : prov(Number(F.target)), road = to && findPath(pub().provinces, a.loc, to.id);
-    const left = to ? villagesOf(to.id).filter((v) => !to.burnt.some((b) => b.id === v.id)).sort((x, y) => y.size - x.size) : [], v = left.find((x) => x.id === Number(F.village)) ?? left[0];
-    const n = Math.min(left.length, RAID.most, Math.ceil(a.men / RAID.men)), feint = F.feint && Number(F.feint) !== to?.owner ? Number(F.feint) : null, pact = to && m.pacts.some((x) => to.owner != null && (x.a === to.owner || x.b === to.owner));
-    return {
-      fields: `${A.length > 1 ? select('army', 'Army', A.map((x) => [x.id, `${x.men} ${x.merc ? 'mercenaries' : 'men'} at ${esc(prov(x.loc).name)}`]), a.id) : ''}${map('target', { from: a.loc, to: to?.id ?? null })}
-        <p class="footnote" id="place">${to ? `<b>${esc(to.name)}.</b> ${about(to)}` : 'Tap the map to choose whose villages burn.'}</p>
-        ${left.length ? `${select('village', 'Which village', left.map((x) => [x.id, `${x.name}, ${LIVING[x.kind] ?? 'farms'}`]), v.id)}${select('feint', 'Banners', [['', 'Our own'], ...m.others.filter((o) => o.id !== to.owner).map((o) => [o.id, house(o.id)])], F.feint ?? '')}` : ''}`,
-      text: `Let ${a.men} ${a.merc ? 'mercenaries' : 'men'} ride to <b>${to ? esc(to.name) : '…'}</b> and burn <b>${v ? esc(v.name) : '…'}</b>${n > 1 ? `, and ${n - 1 === 1 ? 'one more village' : 'two more villages'}` : ''}.${feint != null ? ` Let them fly the banners of ${house(feint)}.` : ''}`,
-      cost: { gold: feint != null ? 20 : 0 },
-      note: road ? `The road takes ${plural(road.length, 'season')}. Then they come home with what they find. Walls do not matter, but an army there does, and so do guards who outnumber you.${feint != null ? ' Borrowed banners usually work.' : ` You will be feared for it, and not loved.${pact ? ' <b>It also breaks your word.</b>' : ''}`}` : '',
-      block: !to ? 'Choose where they ride.' : to.owner === m.me ? 'Those are your own people.' : !road ? 'There is no road there.' : !villagesOf(to.id).length ? 'There are no villages there.' : !left.length ? 'Everything there has burned already.' : a.men < RAID.least ? `A raid needs at least ${RAID.least} men.` : '',
-      order: { type: 'march', army: a.id, target: to?.id, raid: v?.id, feint }, done: 'They ride tonight, with torches they have not lit yet.',
-    };
-  },
   plot() {
     const F = G.F, m = me(), d = PLOTS[(F.what in PLOTS && F.what) || (F.what = 'rumour')], recruit = F.what === 'recruit';
     const o = m.others.find((x) => x.id === Number(F.target ?? m.others[0]?.id)) ?? m.others[0];
@@ -92,8 +75,6 @@ const WRITE = {
     return { fields: '', slide: ['Mercenaries', 200, 1000, 50], text: `Hire <b>${men}</b> mercenaries, and quarter them at ${esc(prov(me().home).name)}.`, cost: { gold: Math.ceil(men * 0.2) }, note: `Ready at once. They cost ${Math.round(men * 0.07)} gold every season, and leave the moment you cannot pay.`, block: '', order: { type: 'hire', men }, done: 'They have taken your gold.' };
   },
 };
-
-const LIVING = { farming: 'farms', mill: 'a mill', herding: 'herds', fishing: 'fishing boats', logging: 'timber', mining: 'mines' };
 
 // Why the letter cannot be sealed yet, or nothing.
 function trouble(w) {

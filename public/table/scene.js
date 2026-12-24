@@ -7,8 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { mulberry, makeNoise } from '/shared/world.js';
-import { gameTime } from '/clock.js';
+import { mulberry } from '/shared/world.js';
 import { growLand, HALF } from './land.js';
 import { U, landMaterial, seaMaterial, treeMaterial, woodMaterial } from './materials.js';
 import * as B from './build.js';
@@ -21,7 +20,6 @@ const LIGHT = [ // sun colour, strength, direction, sky, ground
 ];
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const NEUTRAL = '#8b8272';
-const BLAZE = 60, FALL = 24; // seconds that a village burns, and until the roofs come down
 
 export class WarTable {
   constructor(canvas) {
@@ -159,7 +157,7 @@ export class WarTable {
       const x = p.getX(i), z = p.getZ(i); p.setY(i, land.height(x, z));
       n.set(land.height(x - e, z) - land.height(x + e, z), 2 * e, land.height(x, z - e) - land.height(x, z + e)).normalize(); nrm.setXYZ(i, n.x, n.y, n.z);
     }
-    const skin = landMaterial(land), ground = new THREE.Mesh(geo, skin); this.groundTexture = skin.userData.tB; ground.castShadow = ground.receiveShadow = true;
+    const ground = new THREE.Mesh(geo, landMaterial(land)); ground.castShadow = ground.receiveShadow = true;
     this.board.add(ground); this.ground = ground;
     if (land.bridges.length) this.board.add(B.bridges(land.bridges));
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF, 2 * HALF).rotateX(-Math.PI / 2), seaMaterial(land));
@@ -177,10 +175,7 @@ export class WarTable {
     }
     this.sky(); this.ships(pub); this.birds();
     this.places = this.world.provinces.map(() => ({ key: '', group: null, smoke: [], mills: [] }));
-    this.hamlets = this.world.villages.map(() => ({ key: '', group: null, smoke: [], mills: [], burnt: null }));
     this.smoke = this.makeSmoke(); this.board.add(this.smoke);
-    this.fire = this.makeFire(); this.board.add(this.fire.flames, this.fire.smoke);
-    this.fishers();
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 6.5, 60, 48, 1, true).translate(0, 34, 0), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uTime: U.uTime, uK: { value: 0 } },
       vertexShader: 'varying vec2 vUv; varying float vF; void main(){ vUv=uv; vec4 p=modelViewMatrix*vec4(position,1.); vF=abs(dot(normalize(normalMatrix*normal+vec3(1e-5)),normalize(-p.xyz))); gl_Position=projectionMatrix*p; }',
@@ -196,8 +191,7 @@ export class WarTable {
   clear() {
     this.scene.remove(this.board);
     this.board.traverse((o) => { o.geometry?.dispose?.(); if (o.isInstancedMesh) o.dispose(); });
-    this.fx = []; this.battle = null; this.hamlets = []; this.boats = []; this.key = null; // the next land starts afresh
-    this.synced = false; this.shipList = null; this.clouds = null; this.world = null; this.ready = false;
+    this.fx = []; this.battle = null; this.shipList = null; this.clouds = null; this.world = null; this.ready = false;
   }
 
   sky() {
@@ -249,136 +243,10 @@ export class WarTable {
   }
   refreshSmoke() {
     const pos = [], a = [], rnd = mulberry(3);
-    for (const pl of [...this.places, ...this.hamlets]) for (const s of pl.smoke) { const n = s.dark ? 12 : 6; for (let i = 0; i < n; i++) { pos.push(s.x, s.y, s.z); a.push(rnd(), 0.13 + rnd() * 0.08, s.dark || 0, 0); } }
+    for (const pl of this.places) for (const s of pl.smoke) { const n = s.dark ? 12 : 6; for (let i = 0; i < n; i++) { pos.push(s.x, s.y, s.z); a.push(rnd(), 0.13 + rnd() * 0.08, s.dark || 0, 0); } }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('a', new THREE.Float32BufferAttribute(a, 4));
     this.smoke.geometry.dispose(); this.smoke.geometry = g;
-  }
-
-  // Flames, sparks and black smoke. Their age comes from the played time, so a pause or a reload changes nothing.
-  makeFire() {
-    const uniforms = { uTime: U.uTime, uH: { value: 1 }, uNow: { value: 0 }, uSeasonLen: { value: 300 } };
-    const points = (vertexShader, fragmentShader, blending) => {
-      const m = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending, uniforms, vertexShader, fragmentShader }));
-      m.frustumCulled = false; m.visible = false; return m;
-    };
-    // a: phase, speed, spark or flame, size. born: when the village was set on fire
-    const flames = points(`attribute vec4 a; attribute float born; varying float vA; varying float vT; varying float vS; uniform float uTime,uH,uNow;
-      void main(){ float age=uNow-born; float k=smoothstep(0.,5.,age+a.x*4.)*(1.-smoothstep(${FALL.toFixed(1)},${BLAZE.toFixed(1)},age+a.x*14.)); float t=fract(a.x+uTime*a.y); vT=t; vS=a.z;
-        vec3 p=position; if(a.z>.5) p+=vec3(sin(t*9.+a.x*40.)*.35+t*.9,t*(2.2+a.x*2.),cos(t*7.+a.x*20.)*.35); else p+=vec3(sin(uTime*7.+a.x*50.)*.05*t+t*.16,t*a.w*1.15,0.);
-        vA=k*(a.z>.5?1.-t:smoothstep(0.,.15,t)*(1.-t)); float s=a.z>.5?.06:a.w*(1.-t*.62)*(.35+.65*k);
-        vec4 m=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*m; gl_PointSize=k<.01?0.:max(a.z>.5?1.5:0.,s*uH/-m.z); }`,
-      `varying float vA; varying float vT; varying float vS; void main(){ vec2 q=(gl_PointCoord-.5)*2.; if(vS<.5) q.x*=1.35+.5*(1.-gl_PointCoord.y); float k=smoothstep(1.,.05,length(q))*vA;
-        vec3 c=mix(vec3(2.6,1.35,.34),vec3(1.5,.24,.03),smoothstep(.05,.75,vT)); gl_FragColor=vec4(c*k*(vS>.5?1.6:.85),k); }`, THREE.AdditiveBlending);
-    const smoke = points(`attribute vec4 a; attribute float born; varying float vA; uniform float uTime,uH,uNow,uSeasonLen;
-      void main(){ float age=uNow-born; float hot=smoothstep(2.,12.,age)*(1.-smoothstep(${(BLAZE - 12).toFixed(1)},${(BLAZE + 25).toFixed(1)},age)); float cold=(1.-smoothstep(.8,1.2,age/uSeasonLen))*smoothstep(${(FALL).toFixed(1)},${(BLAZE + 10).toFixed(1)},age)*step(a.x,.45);
-        float t=fract(a.x*7.+uTime*a.y*mix(.7,1.,hot)); vec3 p=position+vec3(t*t*(1.6+hot*2.4)+sin(t*5.+a.x*30.)*.14,t*mix(2.6,a.w,hot),t*(.5+hot*.8)); float s=mix(.14+t*.75,.45+t*2.5,hot);
-        vA=smoothstep(0.,.1,t)*(1.-t)*max(hot*.74,cold*.42); vec4 m=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*m; gl_PointSize=vA<.002?0.:s*uH/-m.z; }`,
-      'varying float vA; void main(){ float d=length(gl_PointCoord-.5)*2.; gl_FragColor=vec4(vec3(.03,.025,.022),smoothstep(1.,.1,d)*vA); }', THREE.NormalBlending);
-    smoke.renderOrder = 1; flames.renderOrder = 2;
-    return { flames, smoke, uniforms, riders: [] };
-  }
-
-  // A fishing boat on the nearest water, for every fishing village.
-  fishers() {
-    this.boats = [];
-    for (const [i, v] of this.world.villages.entries()) {
-      if (v.kind !== 'fishing') continue;
-      let best = null;
-      for (let j = 0; j < 24; j++) { const a = (j * Math.PI) / 12; for (let r = 4; r < 11; r += 0.5) { const x = v.x + Math.cos(a) * r, z = v.z + Math.sin(a) * r; if (this.land.height(x, z) < -0.45) { if (!best || r < best.r) best = { x, z, r, a }; break; } } }
-      if (!best) continue;
-      const s = B.ship(null); s.scale.setScalar(0.62); s.rotation.y = best.a + i; s.position.set(best.x, 0, best.z);
-      this.board.add(s); this.boats.push({ s, ...best, i });
-    }
-  }
-
-  // Swaps villages for ruins and back. Called for every update, and while something burns.
-  syncVillages(pub) {
-    const burnt = new Map(pub.provinces.flatMap((v) => (v.burnt ?? []).map((b) => [b.id, b])));
-    const now = gameTime() / 1000;
-    let changed = false, fires = false;
-    this.world.villages.forEach((v, i) => {
-      const h = this.hamlets[i], b = burnt.get(i) ?? null, down = b && now - b.at / 1000 >= FALL, key = b ? (down ? 'ruin' : 'fire') : 'home';
-      if (h.burnt?.at !== b?.at) { h.burnt = b; fires = true; this.scorch(v, b != null); }
-      if (h.key === key) return;
-      const same = h.group && h.key !== 'ruin' && key !== 'ruin';
-      h.key = key; changed = true;
-      if (!same) {
-        if (h.group) { this.board.remove(h.group); h.group.traverse((m) => m.geometry?.dispose()); }
-        const seed = this.world.seed ^ (i * 6007 + 91), kit = key === 'ruin' ? B.ruins(seed, v) : B.hamlet(seed, v), g = kit.mesh(), y = this.land.height(v.x, v.z);
-        g.position.set(v.x, y, v.z);
-        h.mills = (kit.mills || []).map((q) => { const s = B.sails(); s.rotation.order = 'YXZ'; s.position.set(q.x, q.y, q.z); s.rotation.y = q.ry; s.scale.setScalar(q.s); g.add(s); return s; });
-        h.chimneys = kit.smoke.map((s) => ({ x: v.x + s.x, y: y + s.y, z: v.z + s.z, dark: 0 }));
-        this.board.add(g); h.group = g;
-      }
-      h.smoke = key === 'home' ? h.chimneys : [];
-    });
-    if (fires) this.kindle(pub);
-    return changed;
-  }
-
-  // Blackens the ground of a burned village and its fields, or lets it grow again.
-  scorch(v, burnt) {
-    this.ragged ??= makeNoise(17);
-    const { R, mapB } = this.land, scale = (R - 1) / (2 * HALF), u = (v.x + HALF) * scale, w = (v.z + HALF) * scale, reach = 3.2 + v.size * 0.45;
-    for (let j = Math.ceil(w - reach * scale); j <= w + reach * scale; j++) for (let i = Math.ceil(u - reach * scale); i <= u + reach * scale; i++) {
-      const d = Math.hypot(i - u, j - w) / scale / reach + this.ragged(i * 0.21, j * 0.21) * 0.16, k = (j * R + i) * 4 + 3;
-      if (d < 1 && k < mapB.length) mapB[k] = burnt ? Math.min(mapB[k], Math.round(255 * Math.max(0, (d - 0.5) * 2))) : 255;
-    }
-    this.groundTexture.needsUpdate = true;
-  }
-
-  kindle(pub) {
-    const f = this.fire, flame = { p: [], a: [], b: [] }, soot = { p: [], a: [], b: [] }, rnd = mulberry(11);
-    const put = (o, x, y, z, born, ...a) => { o.p.push(x, y, z); o.a.push(...a); o.b.push(born); };
-    for (const r of f.riders) { this.board.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.dispose(); }
-    f.riders = [];
-    this.world.villages.forEach((v, i) => {
-      const b = this.hamlets[i].burnt; if (!b) return;
-      const born = b.at / 1000, y = this.land.height(v.x, v.z), wide = 0.9 + v.size * 0.32;
-      for (let q = 0; q < 14 + v.size * 5; q++) {
-        const a = rnd() * 6.283, r = Math.sqrt(rnd()) * wide, x = v.x + Math.cos(a) * r, z = v.z + Math.sin(a) * r, big = 0.55 + rnd() * 0.75;
-        for (let e = 0; e < 5; e++) put(flame, x + (rnd() - 0.5) * 0.22, y + 0.12, z + (rnd() - 0.5) * 0.22, born, rnd(), 0.8 + rnd() * 0.7, 0, big);
-        for (let e = 0; e < 3; e++) put(flame, x, y + 0.4, z, born, rnd(), 0.22 + rnd() * 0.3, 1, 0.1);
-      }
-      for (let q = 0; q < 3 + v.size; q++) {
-        const a = rnd() * 6.283, r = rnd() * wide * 0.8;
-        for (let e = 0; e < 16; e++) put(soot, v.x + Math.cos(a) * r, y + 0.5, v.z + Math.sin(a) * r, born, rnd(), 0.07 + rnd() * 0.05, 0, 5 + rnd() * 3.5);
-      }
-      if (gameTime() / 1000 - born < BLAZE + 5 && pub.players[b.by]) {
-        this.riderGeo ??= B.riderGeometry(); this.manMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, envMapIntensity: 0.6 });
-        const mesh = new THREE.InstancedMesh(this.riderGeo.clone(), this.manMat, 6), c = new THREE.Color(pub.players[b.by].color);
-        for (let q = 0; q < 6; q++) mesh.setColorAt(q, c);
-        mesh.frustumCulled = false; // no shadow: those are drawn once and would stay behind
-        this.board.add(mesh); f.riders.push({ mesh, v, born, wide });
-      }
-    });
-    for (const [o, m] of [[flame, f.flames], [soot, f.smoke]]) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); g.setAttribute('a', new THREE.Float32BufferAttribute(o.a, 4)); g.setAttribute('born', new THREE.Float32BufferAttribute(o.b, 1));
-      m.geometry.dispose(); m.geometry = g; m.visible = o.p.length > 0;
-    }
-  }
-
-  // The raiders circle the fire, and ride off when there is nothing left to do.
-  animateRaids(t) {
-    const f = this.fire, now = gameTime() / 1000;
-    f.uniforms.uNow.value = now; f.uniforms.uSeasonLen.value = (this.pub?.seasonMs ?? 300000) / 1000;
-    f.uniforms.uH.value = this.smoke.material.uniforms.uH.value;
-    const m = (this.tmpM ??= new THREE.Matrix4()), s = (this.riderScale ??= new THREE.Vector3(1.25, 1.25, 1.25));
-    for (const r of f.riders) {
-      const age = now - r.born, leave = Math.max(0, age - 38) * 0.62;
-      r.mesh.visible = age < 52;
-      for (let i = 0; i < 6; i++) {
-        const way = i % 3 ? 1 : -1, a = i * 1.047 + way * Math.min(age, 38) * (0.55 + i * 0.03), d = r.wide + 0.9 + (i % 3) * 0.32 + leave;
-        const x = r.v.x + Math.cos(a) * d, z = r.v.z + Math.sin(a) * d;
-        m.makeRotationY(leave ? -a : -a - (way * Math.PI) / 2); m.scale(s); m.setPosition(x, Math.max(0.1, this.land.height(x, z)) + Math.abs(Math.sin(t * 9 + i)) * 0.07, z);
-        r.mesh.setMatrixAt(i, m);
-      }
-      r.mesh.instanceMatrix.needsUpdate = true;
-    }
-    // Roofs fall and villages turn to ruins between two updates from the server.
-    if (this.hamlets.some((h) => h.key === 'fire' && now - h.burnt.at / 1000 >= FALL) && this.syncVillages(this.pub)) { this.refreshSmoke(); this.renderer.shadowMap.needsUpdate = true; }
   }
 
   // Face the road to the capital when available, otherwise the first local road.
@@ -395,7 +263,7 @@ export class WarTable {
   sync(pub) {
     this.pub = pub;
     const W = this.world.provinces;
-    let changed = this.syncVillages(pub);
+    let changed = false;
     pub.provinces.forEach((v, i) => {
       const o = v.owner == null ? null : pub.players[v.owner];
       const liege = o?.liege != null && v.kind === 'home' ? pub.players[o.liege] : null;
@@ -415,7 +283,7 @@ export class WarTable {
       const addFlags = (list, c, e, parent) => { for (const f of list) { const m = B.flag(c, e); m.isFlag = true; m.position.set(f.x, f.y, f.z); m.scale.setScalar(f.s * 1.25); parent.add(m); } };
       if (o) addFlags(kit.flags, o.color, o.emblem, g); else addFlags(kit.flags, '#4b463f', null, g);
       if (liege) { const f = kit.flags[0]; if (f) addFlags([{ ...f, y: f.y - 0.95, s: f.s * 0.8 }], liege.color, liege.emblem, g); }
-      place.mills = (kit.mills || []).map((q) => { const s = B.sails(); s.position.set(q.x, q.y, q.z); s.rotation.order = 'YXZ'; s.rotation.y = q.ry; s.scale.setScalar(q.s); g.add(s); return s; });
+      place.mills = (kit.mills || []).map((q) => { const s = B.sails(); s.position.set(q.x, q.y, q.z); s.rotation.y = q.ry; s.scale.setScalar(q.s); g.add(s); return s; });
       const world = (s) => ({ x: W[i].x + s.x * scale, y: y + s.y * scale, z: W[i].z + s.z * scale, dark: s.dark });
       place.smoke = kit.smoke.map(world);
       if (v.smoke) for (let q = 0; q < 4; q++) place.smoke.push(world({ x: Math.cos(q * 2.1 + i) * 2.3, y: 0.4, z: Math.sin(q * 2.1 + i) * 2.3, dark: 0.9 }));
@@ -457,8 +325,7 @@ export class WarTable {
     for (let j = 0, g0 = g; j < 16; j++) {
       const a = g0 + (j * Math.PI) / 8, ox = v.x + Math.cos(a + 0.5) * d, oz = v.z + Math.sin(a + 0.5) * d; let lo = 99, hi = -99, wet = 0;
       for (let x = -5; x <= 5; x += 2.5) for (let z = -5; z <= 5; z += 2.5) { const y = this.land.height(ox + x, oz + z); lo = Math.min(lo, y); hi = Math.max(hi, y); wet += (y < 0.3) + this.land.sample('river', ox + x, oz + z); }
-      const crowd = this.world.villages.some((u) => Math.hypot(u.x - ox, u.z - oz) < 5.5); // do not fight in somebody's kitchen
-      const cost = hi - lo + wet * 0.8 + (j ? 0.6 : 0) + crowd * 3; if (cost < least) { least = cost; g = a; }
+      const cost = hi - lo + wet * 0.8 + (j ? 0.6 : 0); if (cost < least) { least = cost; g = a; }
     }
     const cx = v.x + Math.cos(g + 0.5) * d, cz = v.z + Math.sin(g + 0.5) * d;
     const N = 130, a = this.soldiers(N, this.pub.players[att].color), b = this.soldiers(N, def == null ? NEUTRAL : this.pub.players[def].color);
@@ -533,28 +400,19 @@ export class WarTable {
     this.idle = -hold;
   }
   lookProvince(id, dist) { const v = this.world?.provinces[id]; if (v) this.look(v.x, v.z, dist ?? (v.kind === 'capital' ? 66 : v.kind === 'home' ? 48 : 38)); }
-  lookVillage(id, dist = 24) { const v = this.world?.villages[id]; if (v) this.look(v.x, v.z, dist, 2.6, 7); }
-  pickVillage(cx, cy) {
-    const at = this.under(cx, cy); if (!at) return null;
-    let best = null, near = 2.6;
-    this.world.villages.forEach((v, i) => { const d = Math.hypot(v.x - at.x, v.z - at.z); if (d < near) { near = d; best = i; } });
-    return best;
-  }
   overview(secs = 3) { this.fly = { p0: this.camera.position.clone(), t0: this.controls.target.clone(), p1: new THREE.Vector3(0, 178, 218), t1: new THREE.Vector3(0, -4, 8), t: 0, secs }; this.idle = 0; }
 
   project(x, y, z) {
     const v = (this.tmpV ??= new THREE.Vector3()).set(x, y, z).project(this.camera);
     return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, on: v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 };
   }
-  pick(cx, cy) { const at = this.under(cx, cy); return at && this.land.height(at.x, at.z) > 0.1 ? this.world.locate(at.x, at.z).id : null; }
-  // The point on the map under a point on the screen.
-  under(cx, cy) {
+  pick(cx, cy) {
     if (!this.ground) return null;
     const r = (this.ray ??= new THREE.Raycaster());
     r.setFromCamera(new THREE.Vector2((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1), this.camera);
     // Walk along the ray; far cheaper than testing every triangle.
     const { origin: o, direction: d } = r.ray;
-    for (let t = 5; t < 420; t += 0.5) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (Math.abs(x) < HALF && Math.abs(z) < HALF && y <= Math.max(0, this.land.height(x, z))) return { x, z }; }
+    for (let t = 5; t < 420; t += 0.5) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (Math.abs(x) < HALF && Math.abs(z) < HALF && y <= Math.max(0, this.land.height(x, z))) return this.land.height(x, z) > 0.1 ? this.world.locate(x, z).id : null; }
     return null;
   }
 
@@ -574,12 +432,10 @@ export class WarTable {
       const m = (this.tmpM ??= new THREE.Matrix4());
       for (let i = 0; i < 27; i++) { const f = Math.floor(i / 9), a = t * 0.11 * (f % 2 ? -1 : 1) + f * 2.1 + (i % 9) * 0.022, r = 26 + f * 17 + ((i * 7) % 9) * 0.32; m.makeRotationY(-a + (f % 2 ? Math.PI : 0)); m.setPosition(Math.cos(a) * r, 13.5 + f + Math.sin(t + i) * 0.4, Math.sin(a) * r); this.flock.setMatrixAt(i, m); }
       this.flock.instanceMatrix.needsUpdate = true;
-      for (const p of [...this.places, ...this.hamlets]) for (const s of p.mills) s.rotation.x = t * 0.8;
-      for (const b of this.boats) { b.s.position.y = Math.sin(t * 1.4 + b.i) * 0.05; b.s.rotation.x = Math.sin(t * 1.1 + b.i) * 0.07; b.s.rotation.y = b.a + b.i + Math.sin(t * 0.15 + b.i) * 0.5; }
+      for (const p of this.places) for (const s of p.mills) s.rotation.x = t * 0.8;
       const uk = this.beam.material.uniforms.uK; uk.value += ((this.beamTarget ?? 0.3) - uk.value) * dt;
       this.smoke.material.uniforms.uH.value = (window.innerHeight * this.scale) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
       this.animateBattle(t);
-      this.animateRaids(t);
     }
     if (this.fly) {
       const f = this.fly; f.t = Math.min(1, f.t + dt / f.secs); const k = ease(f.t);

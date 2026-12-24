@@ -44,18 +44,21 @@ async function render() {
   $('lobby').hidden = viewingGame; $('hud').hidden = !viewingGame;
   document.body.className = viewingGame ? 'game' : 'lobby';
   if (!viewingGame) { lastLog = null; queue.length = 0; next.busy = false; news.battle = null; clearTimeout(cardTimer); $('scene-card').hidden = true; return lobby(); }
-  const key = state.pub.seed + ':' + state.pub.n;
+  const key = state.generation;
   if (building) return;
   if (built !== key) {
     building = true; $('loading').hidden = false; $('loadText').textContent = 'Unrolling the map';
     await new Promise((r) => setTimeout(r, 40));
     try {
-      table.synced = false;
-      await table.build(state.pub, (p, text) => { $('loadBar').style.width = p * 100 + '%'; $('loadText').textContent = text; });
-      built = key; makeLabels(state.pub); table.sync(state.pub);
-      table.camera.position.set(-60, 26, 74); table.controls.target.set(0, 4, 0);
-      if (table.battle) table.look(table.battle.cx, table.battle.cz, 27, 3.2, 7, 4.2); else table.overview(6);
+      if (state.generation === key && viewingGame) {
+        table.synced = false;
+        await table.build(state.pub, state.world, (p, text) => { $('loadBar').style.width = p * 100 + '%'; $('loadText').textContent = text; });
+      }
     } finally { building = false; $('loading').hidden = true; }
+    if (state.generation !== key || !viewingGame) return render();
+    built = key; makeLabels(state.pub); table.sync(state.pub);
+    table.camera.position.set(-60, 26, 74); table.controls.target.set(0, 4, 0);
+    if (table.battle) table.look(table.battle.cx, table.battle.cz, 27, 3.2, 7, 4.2); else table.overview(6);
     // Opening a finished game still shows who won
     lastLog = (state.pub.phase === 'over' ? state.pub.log.at(-1).id - 1 : state.pub.log.at(-1)?.id) ?? 0;
     if (!state.started) return render();
@@ -67,6 +70,8 @@ async function render() {
 
 $('pace').insertAdjacentHTML('beforeend', SEASON_MINUTES.choices.map((n) => `<label><input type="radio" name="pace" value="${n}" ${n === SEASON_MINUTES.usual ? 'checked' : ''}>${n} minute${n > 1 ? 's' : ''}</label>`).join(''));
 function lobby() {
+  $('lobby').inert = state.drawing;
+  if (state.drawing) { $('lobbyNote').textContent = 'Preparing the map…'; return; }
   const s = state.seats;
   $('seats').innerHTML = s.map((x) => `<li>${shieldSVG(x.color, x.emblem, 34)}<span>${esc(x.name)} of House ${esc(x.house)}</span><em>${x.bot ? 'Computer' : x.online ? 'Ready' : 'Away'}</em>${state.host && !state.started ? `<button data-out="${x.i}" aria-label="Remove House ${esc(x.house)}">Remove</button>` : ''}</li>`).join('') || '<li><em>Nobody yet</em></li>';
   $('currentGame').hidden = !state.started;
@@ -91,21 +96,19 @@ $('lobby').addEventListener('click', (e) => {
 });
 
 function makeLabels(pub) {
-  const villages = table.world.villages;
-  $('labels').innerHTML = pub.provinces.map((v) => `<div class="${v.kind}">${esc(v.name)}</div>`).join('') + villages.map((v) => `<div class="village">${esc(v.name)}</div>`).join('');
-  labels = [...$('labels').children].map((el, i) => { const u = villages[i - pub.provinces.length]; if (u) return { el, x: u.x, z: u.z, y: table.land.height(u.x, u.z) + 1.5, kind: 'village' }; const v = table.world.provinces[i]; return { el, x: v.x, z: v.z, y: table.land.height(v.x, v.z) + (v.kind === 'capital' ? 12.5 : v.kind === 'home' ? 6.6 : 4.2), kind: v.kind }; });
+  $('labels').innerHTML = pub.provinces.map((v) => `<div class="${v.kind}">${esc(v.name)}</div>`).join('');
+  labels = [...$('labels').children].map((el, i) => { const v = table.world.provinces[i]; return { el, x: v.x, z: v.z, y: table.land.height(v.x, v.z) + (v.kind === 'capital' ? 12.5 : v.kind === 'home' ? 6.6 : 4.2), kind: v.kind }; });
 }
 table.onFrame = () => {
   if (!viewingGame || building) return;
   const dist = table.camera.position.distanceTo(table.controls.target);
   const wide = window.innerWidth;
   for (const l of labels) {
-    if (l.kind === 'village' && dist > 78) { l.el.style.opacity = 0; continue; } // only from close by
     const p = table.project(l.x, l.y, l.z);
     const s = Math.max(0.72, Math.min(1.25, 190 / dist)) * Math.max(0.75, Math.min(1.15, wide / 1500));
     // Keep names out from under the panels
     const hid = (p.y < 118 && Math.abs(p.x - wide / 2) < 250) || (p.x < 330 && p.y < 60 + state.pub.players.length * 82) || (p.y < 80 && p.x > wide - 320);
-    l.el.style.opacity = p.on && !hid ? (l.kind === 'village' ? Math.min(0.85, (78 - dist) / 16) : 1) : 0;
+    l.el.style.opacity = p.on && !hid ? 1 : 0;
     if (p.on) l.el.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-100%) scale(${s.toFixed(3)})`;
   }
 };
@@ -138,7 +141,7 @@ function news(pub) {
     showCard(`<h2>Battle at ${esc(v.name)}</h2><div class="sides"><div>${side(pub.battle.att)}</div><i>against</i><div>${side(pub.battle.def)}</div></div><p>Battle plans are secret. ${pub.paused ? 'Game paused.' : timer(pub.battle.due)}</p>`, 0);
   }
   if (!pub.battle && news.battle != null) { news.battle = null; hideCard(); }
-  for (const l of pub.log) if (l.id > lastLog) { lastLog = l.id; if (['battle', 'capture', 'crown', 'betrayal', 'victory', 'execution', 'death', 'siege', 'council', 'revolt', 'fire', 'raid'].includes(l.type)) queue.push(l); }
+  for (const l of pub.log) if (l.id > lastLog) { lastLog = l.id; if (['battle', 'capture', 'crown', 'betrayal', 'victory', 'execution', 'death', 'siege', 'council', 'revolt', 'fire'].includes(l.type)) queue.push(l); }
   if (queue.length > 7) queue.splice(0, queue.length - 7);
   next();
 }
@@ -148,14 +151,14 @@ function next() {
   while (queue.length > 1 && queue[0].turn < pub.turn - 1) queue.shift(); // old news is no news
   const l = queue.shift();
   next.busy = true;
-  if (l.prov != null && !table.battle) { if (l.villages?.length) table.lookVillage(l.villages[0]); else table.lookProvince(l.prov); }
-  const big = { battle: 6500, crown: 6000, victory: 0, capture: 4800, betrayal: 5200, council: 5200, raid: 7500 }[l.type] ?? 3800;
+  if (l.prov != null && !table.battle) table.lookProvince(l.prov);
+  const big = { battle: 6500, crown: 6000, victory: 0, capture: 4800, betrayal: 5200, council: 5200 }[l.type] ?? 3800;
   if (l.type === 'victory') {
     const w = pub.players[l.pid]; bell(5);
     showCard(`${shieldSVG(w.color, w.emblem, 150)}<h2>House ${esc(w.house)}</h2><p>${esc(l.text)}</p>`, 0, 'victory');
     return;
   }
-  if (l.type === 'crown' || l.type === 'council') bell(l.type === 'crown' ? 3 : 1); else drum(['battle', 'capture', 'raid'].includes(l.type) ? 3 : 1);
+  if (l.type === 'crown' || l.type === 'council') bell(l.type === 'crown' ? 3 : 1); else drum(l.type === 'battle' || l.type === 'capture' ? 3 : 1);
   let html = `<h2>${esc(l.text)}</h2>`;
   if (l.numbers) {
     const nm = (id) => (id == null ? 'The locals' : esc(pub.players[id].house)), n = l.numbers;
@@ -174,16 +177,9 @@ $('view').addEventListener('pointerup', (e) => {
   const id = table.pick(e.clientX, e.clientY);
   if (id == null) { $('place').innerHTML = ''; return; }
   const v = state.pub.provinces[id], o = v.owner != null ? state.pub.players[v.owner] : null;
-  const near = table.pickVillage(e.clientX, e.clientY);
-  if (near != null) {
-    const { name, kind } = table.world.villages[near], lives = { farming: 'a farming village', mill: 'a mill village', herding: 'a village of herders', fishing: 'a fishing village', logging: 'a village of woodcutters', mining: 'a mining village' }[kind];
-    table.lookVillage(near);
-    $('place').innerHTML = `<h3>${esc(name)}</h3><p>${v.burnt?.some((b) => b.id === near) ? `It was ${lives}. Now it is ash.` : `${lives[0].toUpperCase()}${lives.slice(1)} that belongs to ${esc(v.name)}.`}</p>`;
-    return;
-  }
   table.lookProvince(id);
   const walls = ['no walls', 'a simple wall', 'strong walls', 'great walls', 'walls nobody has ever broken'][v.walls];
-  $('place').innerHTML = `<h3>${esc(v.name)}</h3><p>${o ? `Held by House ${esc(o.house)}` : v.kind === 'capital' ? 'Held by the old royal guard' : 'Belongs to nobody'}, with ${walls}.${v.resource ? ` Known for its ${v.resource}.` : ' The empty throne is here.'}${v.siege ? ` Under siege by House ${esc(state.pub.players[v.siege.by].house)}.` : ''}${v.burnt?.length ? ` ${v.burnt.length === 1 ? 'One village lies' : `${v.burnt.length} villages lie`} in ashes.` : ''}</p>`;
+  $('place').innerHTML = `<h3>${esc(v.name)}</h3><p>${o ? `Held by House ${esc(o.house)}` : v.kind === 'capital' ? 'Held by the old royal guard' : 'Belongs to nobody'}, with ${walls}.${v.resource ? ` Known for its ${v.resource}.` : ' The empty throne is here.'}${v.siege ? ` Under siege by House ${esc(state.pub.players[v.siege.by].house)}.` : ''}</p>`;
 });
 $('btnView').onclick = () => { $('place').innerHTML = ''; table.overview(2.4); };
 $('btnMenu').onclick = () => {

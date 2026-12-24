@@ -16,7 +16,7 @@ button.main{background:var(--wax);border-color:#d8494d}button.main:hover{backgro
 
 #labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
 #labels div{position:absolute;left:0;top:0;white-space:nowrap;text-align:center;font:19px/1 FellSC,serif;letter-spacing:.02em;text-shadow:0 0 3px #000,0 1px 5px #000,0 0 14px #000a;will-change:transform}
-#labels .village{font:italic 13px/1 Fell,serif}#labels .home{font-size:25px}#labels .capital{font-size:31px;letter-spacing:.06em}
+#labels .home{font-size:25px}#labels .capital{font-size:31px;letter-spacing:.06em}
 #labels small{display:block;font:italic 15px/1.2 Fell,serif;color:#e8dcc4;opacity:.85}
 
 #lobby{position:fixed;inset:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto 1fr;gap:4vh 6vw;padding:7vh 6vw;background:linear-gradient(100deg,#0b0705f2 20%,#0b070599 62%,#0b0705d9)}

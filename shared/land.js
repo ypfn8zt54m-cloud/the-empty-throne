@@ -14,42 +14,39 @@ function weights(t, w) {
   w[5] = d / 24;
 }
 
-// Near a border the cells around a point vote, and the closest ones count most. This rounds off the steps of the grid.
-const REACH = 3, SOFT = 1.1;
 function locator(own, main) {
   const edge = distanceField((c) => main[c] && [c - 1, c + 1, c - GW, c + GW].some((d) => main[d] && own[c] !== own[d]));
-  const votes = new Float64Array(32), ids = [], across = new Float64Array(2 * REACH + 1);
+  const wx = new Float64Array(6), wz = new Float64Array(6), coverage = new Float64Array(32);
   return (x, z) => {
-    const c = cell(x, z), far = sample(edge, x, z) + 0.5, i0 = c % GW, j0 = Math.floor(c / GW);
-    if (edge[c] > REACH || i0 < REACH || j0 < REACH || i0 >= GW - REACH || j0 >= GW - REACH) return { id: own[c], edge: Math.max(0.5, far) };
-    const dx = x - xOf(c), dz = z - zOf(c);
-    let sum = 0;
-    ids.length = 0;
-    for (let i = -REACH; i <= REACH; i++) across[i + REACH] = Math.exp(-((i - dx) ** 2) / (2 * SOFT * SOFT));
-    for (let j = -REACH; j <= REACH; j++) {
-      const down = Math.exp(-((j - dz) ** 2) / (2 * SOFT * SOFT));
-      for (let i = -REACH; i <= REACH; i++) {
-        const id = own[c + j * GW + i], w = across[i + REACH] * down;
-        if (!ids.includes(id)) { ids.push(id); votes[id] = 0; }
-        votes[id] += w; sum += w;
-      }
+    const c = cell(x, z), far = sample(edge, x, z) + 0.5;
+    if (edge[c] > 3) return { id: own[c], edge: far };
+    const u = Math.floor(x), v = Math.floor(z), start = cell(u - 2, v - 2);
+    weights(x - u, wx);
+    weights(z - v, wz);
+    coverage.fill(0);
+    for (let j = 0; j < 6; j++) for (let i = 0; i < 6; i++) {
+      coverage[own[start + j * GW + i]] += wx[i] * wz[j];
     }
-    let first = ids[0], second = 0;
-    for (const id of ids) if (votes[id] > votes[first]) first = id;
-    for (const id of ids) if (id !== first) second = Math.max(second, votes[id]);
-    // The margin of the vote says how far the border is, until nearly everybody agrees.
-    const lead = (votes[first] - second) / sum, t = Math.max(0, Math.min(1, (lead - 0.6) / 0.35));
-    return { id: first, edge: lead * SOFT * 1.3 * (1 - t) + Math.max(SOFT, far) * t };
+    // The two strongest regions meet on a continuous curve. Use it for
+    // picking, ownership colour and the line drawn between them.
+    let id = own[c], second = 0;
+    for (let i = 0; i < coverage.length; i++) {
+      if (i === id) continue;
+      if (coverage[i] > coverage[id]) { second = coverage[id]; id = i; }
+      else if (coverage[i] > second) second = coverage[i];
+    }
+    const gap = coverage[id] - second;
+    const blend = Math.min(1, Math.max(0, (gap - 0.7) / 0.3));
+    return { id, edge: 1.15 * gap + blend * (far - 1.15 * gap) };
   };
 }
 
 // Reconstruct the same samplers from generated or saved fields. No world
 // generation or seat selection is needed when opening a saved map.
-// Maps saved before there were villages simply have none.
-export function worldFrom({ seed, n, shape, provinces, rivers, roads, villages = [] }, grids) {
+export function worldFrom({ seed, n, shape, provinces, rivers, roads }, grids) {
   const { L, E, own, main, lake } = grids;
   return {
-    seed, n, shape, provinces, rivers, roads, villages, grids,
+    seed, n, shape, provinces, rivers, roads, grids,
     regions: provinces.slice(1, n + 1).map((p) => p.biome),
     locate: locator(own, main),
     coast: (x, z) => sample(L, x, z) / 8,
@@ -82,13 +79,13 @@ function decode(data, floats = false) {
   return Float32Array.from({ length: N }, (_, i) => view.getFloat32(4 * i, true));
 }
 
-export function packLand({ seed, n, shape, provinces, rivers, roads, villages, grids }) {
+export function packLand({ seed, n, shape, provinces, rivers, roads, grids }) {
   const { L, E, own, main, lake } = grids;
   return {
     v: VERSION, seed, n, shape,
     provinces: provinces.map(({ id, name, kind, homeOf, biome, resource, x, z, adj }) =>
       ({ id, name, kind, homeOf, biome, resource, x, z, adj })),
-    rivers, roads, villages, coast: encode(L), height: encode(E),
+    rivers, roads, coast: encode(L), height: encode(E),
     cells: encode(own.map((id, i) => id | (main[i] << 5) | (lake[i] << 6))),
   };
 }

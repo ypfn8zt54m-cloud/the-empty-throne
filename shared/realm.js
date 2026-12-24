@@ -4,7 +4,6 @@ import { mulberry } from './noise.js';
 import { GW, N, terrain, xOf, zOf } from './geography.js';
 import { worldFrom } from './land.js';
 import { drainage, spread, routes, WIDE } from './paths.js';
-import { settle } from './villages.js';
 
 const COUNT = { 2: 11, 3: 13, 4: 15, 5: 18 };
 
@@ -273,8 +272,8 @@ function finish(seed, n, ground, plan, r) {
   nameRegions(provinces, n, r);
   const roads = routes(borders, from, place, own);
   const { L, E, main, lake, shape } = ground;
-  const land = { seed, n, shape, provinces, rivers, roads }, grids = { L, E, main, lake, own: fillOwnership(own, place, main) };
-  return worldFrom({ ...land, villages: settle(land, grids, from) }, grids);
+  return worldFrom({ seed, n, shape, provinces, rivers, roads },
+    { L, E, main, lake, own: fillOwnership(own, place, main) });
 }
 
 export function makeWorld(seed, n, shape) {

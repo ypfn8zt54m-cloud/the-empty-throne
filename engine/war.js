@@ -7,7 +7,6 @@ import {
   P, N, clamp, rand, chance, pick, nid, log, tell, ask, honour, feel, has, remember, record,
   allied, friendly, pactsBetween, lordName, holder, atCourt, killNpc, lands, skill, wrong,
 } from './core.js';
-import { ride, burn } from './raid.js';
 
 export function makeArmy(S, owner, loc, men, extra = {}) {
   const a = {
@@ -33,7 +32,6 @@ export function armyPower(S, a) {
 export function goHome(S, a) {
   const home = P(S, a.owner).home;
   a.feint = null;
-  delete a.raid;
   if (a.loc === home) { a.status = 'camp'; a.path = []; a.target = null; return; }
   a.path = findPath(S.provinces, a.loc, home) || [];
   a.target = home;
@@ -143,10 +141,6 @@ export function finishBattles(S) {
 }
 
 function arrive(S, a, v) {
-  if (a.raid != null) {
-    if (v.owner === a.owner) delete a.raid;
-    else return raiders(S, a, v);
-  }
   if (v.siege && v.siege.by !== a.owner && (friendly(S, v.owner, a.owner) || v.owner === a.owner)) {
     S.battles.push(newBattle(S, a, v, v.siege.by, [v.siege.army], true));
     return;
@@ -172,18 +166,6 @@ function arrive(S, a, v) {
   declareWar(S, a.owner, v);
   const defenders = S.armies.filter((x) => x.loc === v.id && x.owner === v.owner && ['camp', 'muster'].includes(x.status)).map((x) => x.id);
   if (!defenders.length && (v.b.walls || 0) > 0) return startSiege(S, v, a);
-  S.battles.push(newBattle(S, a, v, v.owner, defenders, false));
-}
-
-// They came to burn, not to stay. Only an army in the field can stop them; walls are no help to a village.
-function raiders(S, a, v) {
-  if (a.against !== v.owner && pactsBetween(S, a.owner, v.owner).length) {
-    tell(S, a.owner, 'army', `${lordName(S, v.owner)} took ${v.name} before you got there. You have a pact, so your men burned nothing and turned back.`);
-    return goHome(S, a);
-  }
-  const defenders = v.siege ? [] : S.armies.filter((x) => x.loc === v.id && x.owner === v.owner && ['camp', 'muster'].includes(x.status)).map((x) => x.id);
-  if (!defenders.length) return ride(S, a, v);
-  declareWar(S, a.owner, v);
   S.battles.push(newBattle(S, a, v, v.owner, defenders, false));
 }
 
@@ -393,7 +375,6 @@ function afterWin(S, a, v, b) {
     log(S, 'siege', `The siege of ${v.name} has been broken.`, { prov: v.id });
     return;
   }
-  if (a.raid != null) return burn(S, a, v);
   if ((v.b.walls || 0) > 0 && v.garrison > 30) return startSiege(S, v, a);
   takeProvince(S, v, a);
 }

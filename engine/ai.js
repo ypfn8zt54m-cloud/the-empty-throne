@@ -7,7 +7,6 @@ import { EVENTS } from '../content/events.js';
 import { TRAITS } from '../content/people.js';
 import { P, N, chance, pick, rand, lands, armiesOf, atCourt, captives, holder, allied, has, skill, grudge } from './core.js';
 import { armyPower } from './war.js';
-import { standing } from './raid.js';
 import { levyRoom, forecast } from './game.js';
 import { bargain, cooling, sworn, turned } from './envoy.js';
 
@@ -120,7 +119,6 @@ export function botTurn(S, pid, go) {
       if (go(order)) return;
     }
   }
-  if (!stay && spare) { const order = ravage(S, p, spare, general); if (order && go(order)) return; }
   if (king != null && enemy && p.res.gold > 110 && chance(S, urge + 0.15) && scheme(S, p, enemy, go)) return;
   if (worst > 60 && go({ type: 'pardon' })) return;
   const room = levyRoom(S, home);
@@ -172,28 +170,6 @@ function weigh(S, p, a, v) {
   // A siege needs only enough men and patience. An army waiting outside must be beaten first.
   const enough = guards ? field > (desperate ? 0.6 : 0.85) : walls ? odds > (desperate ? 0.35 : king != null && v.kind === 'capital' ? 0.4 : 0.55) : odds > 1.12;
   return enough && want > 0 ? { v, s: (want * Math.min(odds, 2.2)) / (1 + path.length * 0.35) } : null;
-}
-
-// Who is too strong to conquer can still be hurt. Nobody does it without a reason, and decent lords seldom do it at all.
-function ravage(S, p, a, general) {
-  const me = N(S, p.ruler), king = S.throne.king;
-  const temper = (has(me, 'cruel') ? 0.12 : 0) + (p.ambition.id === 'monster' && !p.ambition.done ? 0.15 : 0) - (has(me, 'honest') || has(me, 'pious') ? 0.25 : 0) - (p.honour > 72 ? 0.15 : 0);
-  const reason = (o) => grudge(p, o) / 110 + (o === king ? 0.2 : 0);
-  const best = S.provinces.filter((v) => v.owner != null && v.owner !== p.id && !v.siege && v.id !== a.loc && standing(v).length && reason(v.owner) > 0.12
-    && P(S, v.owner).liege !== p.id && !allied(S, p.id, v.owner) && !sworn(S, p, v.owner)).map((v) => {
-    const road = findPath(S.provinces, a.loc, v.id)?.length ?? 9, scouts = 0.85 + rand(S) * 0.3;
-    const field = armiesOf(S, v.owner).filter((x) => x.loc === v.id).reduce((s, x) => s + x.men, 0);
-    if (road > 3 || a.men < v.garrison * 1.15 * scouts || field * scouts > a.men * 0.6) return null;
-    return { v, s: reason(v.owner) * standing(v).reduce((s, x) => s + x.size, 0) / (1 + road) };
-  }).filter(Boolean).sort((x, y) => y.s - x.s)[0]?.v;
-  // Summer and autumn, when the harvest is standing or just in.
-  if (!best || !chance(S, reason(best.owner) + temper + (S.season === 1 || S.season === 2 ? 0.1 : 0))) return null;
-  const order = { ...march(S, p, a, best, general), lead: false, raid: standing(best).sort((x, y) => y.size - x.size || x.id - y.id)[0].id };
-  if (p.res.gold > 90 && chance(S, has(me, 'cunning') ? 0.6 : 0.15)) {
-    const mask = S.players.filter((q) => q.id !== p.id && q.id !== best.owner && !allied(S, p.id, q.id)).sort((x, y) => grudge(p, y.id) - grudge(p, x.id))[0];
-    if (mask) order.feint = mask.id;
-  }
-  return order;
 }
 
 function besiege(S, p, v) {
