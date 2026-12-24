@@ -10,11 +10,13 @@ The phone has Martin's look: the decree letter with its seal, a map for marching
 
 Lobby and joining by QR code, computer lords, the 3D map with seasons, taxes and economy, building, armies, secret marches, battles with secret plans, sieges, vassals, court and hints, spies and double agents, poison, kidnapping, arson, rumours, clues and accusations, prisoners and ransom, trade, treaties, random events, the yearly council, the crown, winning, saving and loading.
 
+Computer lords hold grudges, offer trades, ransoms, alliances and threats, learn which battle plans you like, plot when they have a reason, and close in on a new king. They warn you once before they break a pact.
+
 ## Not tested yet
 
 - A complete game on real phones over Wi-Fi. The new phone look was only tried in phone-sized browser windows, 375 and 320 wide.
 - Several people playing at once in real life. Automated tests cover the advertised LAN link, two WebSocket players, reconnecting, overlapping battles across a season boundary and a failed autosave.
-- Balance between people. The numbers come from computer lords only.
+- Balance between people. The numbers come from computer lords only. Lords from the marches win most often there: about 4 games in 10.
 
 ## In the design but not built
 

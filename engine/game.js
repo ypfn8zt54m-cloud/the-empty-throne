@@ -5,14 +5,16 @@ import { makeWorld, findPath, SEASONS, GOODS, REGIONS } from '../shared/world.js
 import { TAX, RATIONS, PAY, BUILDINGS, PLOTS, AMBITIONS, PRICES, THRONE_SEASONS, SEASON_MINUTES, MAX_LEVY } from '../content/rules.js';
 import { EVENTS, LAWS } from '../content/events.js';
 import { WANTS, TRAITS } from '../content/people.js';
+import { REFUSALS } from '../content/letters.js';
 import {
   P, N, clamp, rand, chance, pick, ri, nid, log, tell, ask, remember, feel, honour, has, record,
   lands, atCourt, court, holder, armiesOf, captives, lordName, skill, allied, pactsBetween, addPact,
-  makeNpc, fillCourt, killNpc,
+  makeNpc, fillCourt, killNpc, wrong,
 } from './core.js';
 import { makeArmy, army, dropArmy, goHome, moveArmies, finishBattles, runSieges } from './war.js';
 import { runPlots, spyReports, investigate } from './plots.js';
-import { botTurn, botAnswer, botOffer } from './ai.js';
+import { botTurn, botAnswer, keepWord } from './ai.js';
+import { botOffer } from './envoy.js';
 
 export const COLORS = ['#a8232b', '#2456a6', '#d19a1c', '#2f7a4a', '#6d3b8c'];
 
@@ -175,6 +177,7 @@ const FREE = {
     for (const [n, to] of [[gn, p.id], [wn, o.id]]) if (n) { n.captivity = (n.captivity || 0) + 1; n.captiveOf = n.court === to ? null : to; if (n.captiveOf == null) feel(n, 14, 0); }
     if (f.pact) {
       addPact(S, o.id, p.id, f.pact);
+      wrong(S, o.id, p.id, -25); wrong(S, p.id, o.id, -25);
       if (f.pact !== 'peace') log(S, 'pact', f.pact === 'marriage' ? `Houses ${o.house} and ${p.house} are joined by marriage.` : `Houses ${o.house} and ${p.house} have sworn an alliance.`, { pid: o.id });
       else log(S, 'pact', `Houses ${o.house} and ${p.house} have sworn peace.`, { pid: o.id });
     }
@@ -189,7 +192,11 @@ const FREE = {
     const f = S.offers.find((x) => x.id === a.id && (x.to === p.id || x.from === p.id));
     need(f, 'That offer is gone.');
     S.offers = S.offers.filter((x) => x !== f);
-    if (f.to === p.id) tell(S, f.from, 'deal', `${lordName(S, p.id)} refused your offer.`);
+    if (f.to !== p.id) return;
+    const why = p.bot && own(REFUSALS, a.why);
+    tell(S, f.from, 'deal', `${lordName(S, p.id)} refused your offer.${why ? ` "${why}"` : ''}`);
+    // Paying for peace was a demand. Refusing one is remembered.
+    wrong(S, f.from, p.id, f.pact === 'peace' && f.want.gold ? 14 : 2);
   },
   siege(S, p, a) {
     const v = S.provinces[a.prov];
@@ -229,9 +236,11 @@ const FREE = {
     need(n?.alive && n.captiveOf === p.id, 'That prisoner is not yours.');
     if (a.what === 'release') {
       n.captiveOf = null; feel(n, 0, -10); honour(S, p.id, 7);
+      wrong(S, n.court, p.id, -20);
       log(S, 'captive', `${lordName(S, p.id)} let ${n.name} go home, and asked for nothing.`, { pid: p.id });
     } else if (a.what === 'execute') {
       p.dread = clamp(p.dread + 16); honour(S, p.id, n.age < 16 ? -25 : -12);
+      wrong(S, n.court, p.id, 35);
       for (const m of atCourt(S, p.id)) if (m.role !== 'ruler') feel(m, -3, 12);
       log(S, 'execution', `${lordName(S, p.id)} executed ${n.name} of House ${P(S, n.court).house}.`, { pid: p.id, prov: p.home });
       killNpc(S, n, 'execution');
@@ -242,7 +251,7 @@ const FREE = {
     if (a.traitor != null) other(S, p, a.traitor);
     if (a.tribute != null) S.throne.tribute = int(a.tribute, 0, 2, 'tribute');
     if (a.traitor !== undefined) {
-      if (a.traitor !== null) { other(S, p, a.traitor); if (S.throne.traitor !== a.traitor) log(S, 'crown', `The king has declared ${lordName(S, a.traitor)} a traitor. Nobody loses honour for attacking them.`, { pid: a.traitor }); }
+      if (a.traitor !== null) { other(S, p, a.traitor); if (S.throne.traitor !== a.traitor) { wrong(S, a.traitor, p.id, 15); log(S, 'crown', `The king has declared ${lordName(S, a.traitor)} a traitor. Nobody loses honour for attacking them.`, { pid: a.traitor }); } }
       S.throne.traitor = a.traitor;
     }
   },
@@ -256,6 +265,7 @@ const FREE = {
     need(p.liege != null, 'You kneel to nobody.');
     log(S, 'betrayal', `House ${p.house} rises against ${lordName(S, p.liege)}.`, { pid: p.id, prov: p.home });
     honour(S, p.id, -5);
+    wrong(S, p.liege, p.id, 15);
     p.liege = null; p.lastWar = S.turn;
   },
   accuse(S, p, a) {
@@ -265,6 +275,7 @@ const FREE = {
     const o = other(S, p, a.pid);
     t.closed = true;
     const points = t.clues.slice(0, t.found).some((c) => c.points === o.id);
+    if (o.id === t.by || points) wrong(S, p.id, o.id, 35); else wrong(S, o.id, p.id, 15);
     if (o.id === t.by) {
       honour(S, o.id, -24);
       log(S, 'plot', `${lordName(S, p.id)} has proved it: ${lordName(S, o.id)} was behind it. ${t.text}`, { pid: o.id, prov: p.home });
@@ -392,7 +403,7 @@ const DECREE = {
     x.feint = null;
     if (a.feint != null) { const o = other(S, p, a.feint); pay(p, { gold: 20 }); x.feint = o.id; }
     if (S.v === 2) x.due = S.now + S.seasonMs;
-    x.path = path; x.target = v.id; x.status = 'march';
+    x.path = path; x.target = v.id; x.status = 'march'; x.against = v.owner;
   },
   feast(S, p) {
     pay(p, { gold: 60, grain: 25 });
@@ -476,14 +487,17 @@ function think(S) {
   for (const f of [...S.offers]) if (f.replyAt <= S.now) {
     botOffer(S, f, {
       accept: () => act(S, f.to, { type: 'accept', id: f.id }),
-      refuse: () => act(S, f.to, { type: 'refuse', id: f.id }),
+      refuse: (why) => act(S, f.to, { type: 'refuse', id: f.id, why }),
     });
   }
-  for (const p of S.players) if (p.thinkAt <= S.now) {
-    botTurn(S, p.id, a => {
+  for (const p of S.players) if (p.bot) {
+    const go = a => {
       try { act(S, p.id, a); return true; }
       catch (e) { if (e.constructor !== Error) throw e; return false; }
-    });
+    };
+    keepWord(S, p, go);
+    if (p.thinkAt > S.now) continue;
+    botTurn(S, p.id, go);
     p.thinkAt = Math.max(S.now + S.seasonMs / 2, p.decreeAt, p.wordAt);
   }
 }
@@ -514,6 +528,7 @@ export function settle(S, q, option) {
   else if (q.kind === 'confession') {
     const n = N(S, d.npc);
     if (!n?.alive || n.court !== p.id || n.captiveOf != null || n.agentOf !== d.by) return;
+    wrong(S, p.id, d.by, 18);
     if (option === 'kill') {
       log(S, 'execution', `${n.name} was hanged at ${S.provinces[p.home].name}.`, { pid: p.id, prov: p.home });
       record(S, 'hanging', p.id, d.by, `${n.name} was hanged.`, []);
@@ -737,6 +752,7 @@ export const STEPS = {
       if (!family && n.loyalty < 24 && held < 45 && chance(S, 0.16)) defect(S, n, p);
     }
     for (const p of S.players) {
+      for (const q in p.grudge) p.grudge[q] *= 0.93;
       fillCourt(S, p.id);
       const r = N(S, p.ruler);
       const spouse = holder(S, p.id, 'spouse');
