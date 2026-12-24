@@ -14,6 +14,8 @@ window.table = table; // handy when working on the map
 
 let state = null, built = null, building = false, lastLog = null, labels = [], cardTimer = null;
 const queue = [];
+// A fresh page opens the lobby. A socket reconnect keeps the chosen view.
+let viewingGame = false;
 const host = (what, extra) => send({ t: 'host', generation: state.generation, what, ...extra });
 
 function disconnected() {
@@ -28,6 +30,8 @@ function receive(m) {
   if (m.t === 'error') toast(m.text);
   if (m.t === 'clock' && m.generation === state?.generation) syncClock(state.pub, m.now);
   if (m.t === 'state') {
+    if (!m.started) viewingGame = false;
+    else if (state?.started === false) viewingGame = true;
     state = m;
     $('saveWarning').hidden = !m.saveFailed;
     syncClock(m.pub);
@@ -37,9 +41,9 @@ function receive(m) {
 function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200); }
 
 async function render() {
-  $('lobby').hidden = state.started; $('hud').hidden = !state.started;
-  document.body.className = state.started ? 'game' : 'lobby';
-  if (!state.started) { lastLog = null; queue.length = 0; next.busy = false; news.battle = null; clearTimeout(cardTimer); $('scene-card').hidden = true; return lobby(); }
+  $('lobby').hidden = viewingGame; $('hud').hidden = !viewingGame;
+  document.body.className = viewingGame ? 'game' : 'lobby';
+  if (!viewingGame) { lastLog = null; queue.length = 0; next.busy = false; news.battle = null; clearTimeout(cardTimer); $('scene-card').hidden = true; return lobby(); }
   const key = state.pub.seed + ':' + state.pub.n;
   if (building) return;
   if (built !== key) {
@@ -64,7 +68,15 @@ async function render() {
 $('pace').insertAdjacentHTML('beforeend', SEASON_MINUTES.choices.map((n) => `<label><input type="radio" name="pace" value="${n}" ${n === SEASON_MINUTES.usual ? 'checked' : ''}>${n} minute${n > 1 ? 's' : ''}</label>`).join(''));
 function lobby() {
   const s = state.seats;
-  $('seats').innerHTML = s.map((x) => `<li>${shieldSVG(x.color, x.emblem, 34)}<span>${esc(x.name)} of House ${esc(x.house)}</span><em>${x.bot ? 'Computer' : x.online ? 'Ready' : 'Away'}</em>${state.host ? `<button data-out="${x.i}" aria-label="Remove House ${esc(x.house)}">Remove</button>` : ''}</li>`).join('') || '<li><em>Nobody yet</em></li>';
+  $('seats').innerHTML = s.map((x) => `<li>${shieldSVG(x.color, x.emblem, 34)}<span>${esc(x.name)} of House ${esc(x.house)}</span><em>${x.bot ? 'Computer' : x.online ? 'Ready' : 'Away'}</em>${state.host && !state.started ? `<button data-out="${x.i}" aria-label="Remove House ${esc(x.house)}">Remove</button>` : ''}</li>`).join('') || '<li><em>Nobody yet</em></li>';
+  $('currentGame').hidden = !state.started;
+  $('leaveCurrent').hidden = !state.host;
+  $('pace').hidden = $('start').parentElement.hidden = $('saves').hidden = state.started;
+  if (state.started) {
+    const status = state.pub.phase === 'over' ? 'Finished' : state.pub.paused ? 'Paused' : 'In progress';
+    $('lobbyNote').textContent = `${status} · ${SEASONS[state.pub.season]}, year ${state.pub.year}`;
+    return;
+  }
   $('start').disabled = s.length < 2; $('bot').hidden = s.length >= 5;
   $('lobbyNote').textContent = s.length < 2 ? 'Two to five lords can play. Territories are dealt at random.' : `${s.length} lords, ${s.length} territories, dealt at random.`;
   $('saves').innerHTML = state.saves?.length ? `<h3>Continue a game</h3><div>${state.saves.map((g) => `<button data-load="${esc(g.id)}">${g.houses.map(esc).join(', ')}. ${g.over ? 'Finished' : `${SEASONS[g.season]}, year ${g.year}`}, ${new Date(g.savedAt).toLocaleDateString()}</button>`).join('')}</div>` : '';
@@ -72,6 +84,8 @@ function lobby() {
 $('lobby').addEventListener('click', (e) => {
   wake();
   const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'openCurrent') { viewingGame = true; return render(); }
+  if (b.id === 'leaveCurrent' && confirm('Save and leave for everyone? You can then start a new game or load a save.')) return host('quit');
   if (b.id === 'start') host('start', { minutes: Number(document.querySelector('[name=pace]:checked').value) }); else if (b.id === 'bot') host('addBot');
   else if (b.dataset.out) host('removeSeat', { seat: Number(b.dataset.out) }); else if (b.dataset.load) host('load', { id: b.dataset.load });
 });
@@ -81,7 +95,7 @@ function makeLabels(pub) {
   labels = [...$('labels').children].map((el, i) => { const v = table.world.provinces[i]; return { el, x: v.x, z: v.z, y: table.land.height(v.x, v.z) + (v.kind === 'capital' ? 12.5 : v.kind === 'home' ? 6.6 : 4.2), kind: v.kind }; });
 }
 table.onFrame = () => {
-  if (!state?.started || building) return;
+  if (!viewingGame || building) return;
   const dist = table.camera.position.distanceTo(table.controls.target);
   const wide = window.innerWidth;
   for (const l of labels) {
@@ -154,7 +168,7 @@ function hideCard() { $('scene-card').hidden = true; }
 let down = null;
 $('view').addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; wake(); });
 $('view').addEventListener('pointerup', (e) => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || !state?.started || building) return;
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || !viewingGame || building) return;
   const id = table.pick(e.clientX, e.clientY);
   if (id == null) { $('place').innerHTML = ''; return; }
   const v = state.pub.provinces[id], o = v.owner != null ? state.pub.players[v.owner] : null;
