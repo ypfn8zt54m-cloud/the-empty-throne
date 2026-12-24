@@ -4,7 +4,7 @@ import { TRAITS, HINTS } from '../content/people.js';
 import { REGIONS } from '../shared/world.js';
 import {
   P, N, clamp, rand, chance, pick, ri, log, tell, ask, honour, feel, has, remember, record, killNpc,
-  lordName, holder, atCourt, court, skill, lands, armiesOf,
+  lordName, holder, atCourt, court, skill, lands, armiesOf, wrong,
 } from './core.js';
 import { capture } from './war.js';
 
@@ -57,6 +57,7 @@ function resolve(S, x) {
     const seen = x.frame != null && chance(S, 0.55) ? x.frame : x.by;
     const cost = S.law?.id === 'hang-spies' ? 22 : 14;
     honour(S, seen, -cost);
+    wrong(S, x.target, seen, 30);
     tell(S, x.target, 'betrayal', `A man was caught in the act: ${def.label.toLowerCase()}${n ? ` (${n.name})` : ''}. Before he died, he named ${lordName(S, seen)}.`);
     tell(S, x.by, 'plot', seen === x.by ? 'Your agent was caught, and he talked.' : `Your agent was caught. He named ${lordName(S, seen)}, exactly as paid.`);
     log(S, 'plot', `An agent was caught and hanged at ${S.provinces[t.home].name}. ${lordName(S, seen)} stands accused.`, { pid: seen, prov: t.home });

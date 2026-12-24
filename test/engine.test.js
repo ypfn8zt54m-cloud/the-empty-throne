@@ -4,6 +4,8 @@ import { makeWorld } from '../shared/world.js';
 import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
 import { nextDueAt } from '../engine/time.js';
 import { publicView, privateView } from '../engine/view.js';
+import { plan } from '../engine/ai.js';
+import { COLD, NOTES } from '../content/letters.js';
 
 const lords = (n, bot = false) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, house: `House${i}`, color: COLORS[i], emblem: i, bot }));
 
@@ -54,11 +56,11 @@ test('a game survives saving and loading', () => {
 
 test('nobody receives secrets that are not theirs', () => {
   const S = play(9, 4, 20);
-  const pub = JSON.stringify(publicView(S));
-  for (const k of ['loyalty', 'agentOf', 'garrison', '"res"', 'inbox']) assert.ok(!pub.includes(k), k);
+  const view = publicView(S), pub = JSON.stringify({ ...view, log: view.log.map((l) => ({ ...l, text: '' })) }); // news may say "garrison"
+  for (const k of ['loyalty', 'agentOf', 'garrison', '"res"', 'inbox', 'grudge', '"cold"', 'wrote']) assert.ok(!pub.includes(k), k);
   for (const p of S.players) {
     const v = JSON.stringify(privateView(S, p.id));
-    for (const k of ['loyalty', 'agentOf', '"points"', '"by":null', 'resolve']) assert.ok(!v.includes(k), k);
+    for (const k of ['loyalty', 'agentOf', '"points"', '"by":null', 'resolve', 'grudge', '"cold"', 'wrote']) assert.ok(!v.includes(k), k);
   }
 });
 
@@ -124,6 +126,80 @@ test('the forecast on the phone matches what happens', () => {
     }
   }
   assert.equal(checked, 24);
+});
+
+test('computer lords warn a friend before they break an oath', () => {
+  const cold = Object.values(COLD).flat().map((t) => t.split('{who}')[1]);
+  let broken = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const S = createGame({ seed: seed * 613, players: lords(5, true) });
+    let last = 0;
+    while (S.winner == null && S.turn < 60) {
+      advanceTo(S, nextDueAt(S));
+      for (const l of S.log) if (l.id > last) {
+        last = l.id;
+        const [, by, victim] = l.text.match(/House (\w+) has broken its word and marched on House (\w+)\./) || l.text.match(/^House (\w+) betrayed House (\w+) in the middle/) || [];
+        if (!by) continue;
+        const v = S.players.find((p) => p.house === victim);
+        const letter = v.inbox.find((i) => i.kind === 'rumour' && i.turn < l.turn && i.text.includes(by) && cold.some((c) => i.text.endsWith(c)));
+        assert.ok(letter, `seed ${seed}: ${l.text}`);
+        broken++;
+      }
+    }
+  }
+  assert.ok(broken > 3, `only ${broken} oaths were broken, so this proves little`);
+});
+
+test('an army turns back if a friend took the land first', () => {
+  for (const chosen of [false, true]) {
+    const S = createGame({ seed: 3, players: lords(3) });
+    const a = S.armies.find((x) => x.owner === 0), v = S.provinces.find((x) => x.owner == null && x.kind === 'wild' && x.adj.includes(S.players[0].home));
+    S.pacts.push({ a: 0, b: 1, type: 'peace', since: 0 });
+    if (chosen) v.owner = 1; // attacking a friend on purpose still breaks the peace
+    act(S, 0, { type: 'march', army: a.id, target: v.id, general: null });
+    v.owner = 1;
+    advanceTo(S, a.due);
+    assert.equal(S.pacts.length, chosen ? 0 : 1);
+    assert.equal(S.log.some((l) => l.type === 'betrayal'), chosen);
+    if (!chosen) assert.ok(a.target === S.players[0].home);
+  }
+});
+
+test('computer lords learn from the battles everyone has seen', () => {
+  const S = createGame({ seed: 4, players: lords(2, true) });
+  for (let i = 0; i < 8; i++) S.log.push({ id: ++S.ids, turn: 0, type: 'battle', text: '', att: 1, def: 0, tactics: ['charge', 'volley'] });
+  const n = {};
+  for (let i = 0; i < 400; i++) { const t = plan(S, 0, 1, 'coast', false); n[t] = (n[t] || 0) + 1; }
+  assert.ok((n.shield || 0) + (n.feint || 0) > 260, JSON.stringify(n)); // both beat a charge
+  assert.ok(Object.keys(n).length > 2, 'they must stay a little unpredictable');
+});
+
+test('computer lords believe the evidence, not the truth', () => {
+  const S = createGame({ seed: 6, players: lords(3).map((p, i) => ({ ...p, bot: i === 0 })) });
+  S.truths.push({ id: ++S.ids, turn: 0, type: 'burn', by: 1, victim: 0, text: 'The granaries were burned.', found: 3, closed: false, expires: 1e12, clues: [{ text: 'a', points: null }, { text: 'b', points: null }, { text: 'c', points: 2 }, { text: 'd', points: 2 }] });
+  advanceTo(S, 10_000);
+  assert.ok(S.log.some((l) => /accuses House House2/.test(l.text)));
+  assert.ok((S.players[0].grudge[2] || 0) > 20 && !S.players[0].grudge[1]);
+});
+
+test('computer lords write to people, and answer them', () => {
+  for (const t of Object.values(NOTES).flat()) assert.ok(t.replace('{who}', 'x'.repeat(24)).length <= 140, t);
+  let got = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const S = createGame({ seed, players: lords(4).map((p, i) => ({ ...p, bot: i > 0 })) });
+    while (S.turn < 14 && S.winner == null) {
+      advanceTo(S, nextDueAt(S));
+      const mine = S.offers.filter((f) => f.to === 0);
+      assert.ok(mine.length <= 3, 'too many letters at once');
+      for (const f of mine) { got++; act(S, 0, { type: 'refuse', id: f.id, why: 'honour' }); }
+    }
+    assert.ok(!JSON.stringify(S.players.map((p) => p.inbox)).includes('House0 refused your offer. "'), 'only computer lords give a reason this way');
+  }
+  assert.ok(got > 6, `${got} letters in 6 games`);
+  const S = createGame({ seed: 2, players: lords(2).map((p, i) => ({ ...p, bot: i === 1 })) });
+  act(S, 0, { type: 'offer', to: 1, give: { gold: 1 }, want: { gold: 90 } });
+  advanceTo(S, 6000);
+  assert.ok(S.players[0].inbox.some((i) => i.text.includes('The price is an insult.')));
 });
 
 test('unanswered prompts never stall the clock', () => {

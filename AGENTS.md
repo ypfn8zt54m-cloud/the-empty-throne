@@ -47,13 +47,15 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `content/events.js` | Random events and council laws | `EVENTS`, `LAWS`. The format is explained at the top |
 | `content/rules.js` | Prices, buildings, plots, tactics, ambitions | `TAX`, `BUILDINGS`, `PLOTS`, `TACTICS`, `AMBITIONS` |
 | `content/people.js` | Names, roles, traits, wants, hint texts | `ROLES`, `TRAITS`, `WANTS`, `HINTS` |
-| `engine/core.js` | Helpers used by all rules | `rand`, `chance`, `pick`, `tell`, `log`, `ask`, `feel`, `record`, `makeNpc` |
+| `engine/core.js` | Helpers used by all rules | `rand`, `chance`, `pick`, `tell`, `log`, `ask`, `feel`, `wrong`, `record`, `makeNpc` |
 | `engine/game.js` | Setup, actions, seasons, economy | `createGame`, `act`, `advanceTo`, `settle`, `STEPS`, `books`, `forecast`, `applyEffects` |
 | `engine/time.js` | Deadlines and the length of a season | `startClock`, `nextDueAt`, `DECISION` |
 | `engine/legacy.js` | Finishes old turn-based saves | `resumeLegacy` |
 | `engine/war.js` | Marching, battles, sieges, capture, crowning | `moveArmies`, `resolveBattle`, `runSieges`, `takeProvince`, `crown` |
 | `engine/plots.js` | Spies, poison, clues, investigations | `runPlots`, `spyReports`, `hint`, `investigate` |
-| `engine/ai.js` | Computer lords | `botTurn`, `botAnswer`, `botOffer` |
+| `engine/ai.js` | Computer lords: war, plots, answers | `botTurn`, `weigh` (where to march), `plan` (battles), `scheme` (plots), `botAnswer` |
+| `engine/envoy.js` | Computer lords: offers and broken oaths | `bargain`, `botOffer`, `cooling` |
+| `content/letters.js` | What computer lords write | `NOTES`, `COLD`, `REFUSALS` |
 | `engine/view.js` | Decides who may know what | `publicView`, `privateView` |
 | `server/index.js` | Web server, clock, seats, saving | `HANDLERS`, `HOST`, `MOUNTS`, `tick` |
 | `server/lan.js` | Finds the Wi-Fi address for the join code | `lanAddress` |
@@ -80,8 +82,9 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 4. **Never trust the phone.** Validate every field with `int`, `own`, `mine`, `other` and `need`. Check everything before changing `S`: a thrown error does not undo changes already made. Errors for players are plain `Error` with a readable sentence.
 5. **Escape names.** Players type their own names. Wrap them in `esc()` in any HTML.
 6. **Saves.** Give new fields in `S` a safe fallback when missing, or old saves break.
-7. **Tone.** Realistic, no magic. Dark is welcome, but cruelty has a price. Betrayal always has a cause and a warning sign, never pure luck.
-8. **Wording.** Short, plain, dry sentences. No numbers where a hint will do.
+7. **Computer lords do not cheat.** They may use only what a person in that seat could see or work out. They never read who is behind a plot, who is loyal at another court, or where a hidden army is going. They judge by `grudge`, public news, letters and clues.
+8. **Tone.** Realistic, no magic. Dark is welcome, but cruelty has a price. Betrayal always has a cause and a warning sign, never pure luck.
+9. **Wording.** Short, plain, dry sentences. No numbers where a hint will do.
 
 ## Where to change things
 
@@ -103,6 +106,10 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 
 **New ambition.** Add it to `AMBITIONS`, and its check to `checkAmbitions` in `engine/game.js`.
 
+**Something new that hurts another house.** Call `wrong(S, victim, by, amount)` when the victim finds out, never before. Computer lords choose their enemies from it. Breaking a pact takes a warning first: see `cooling`, and the test that checks it.
+
+**What a computer lord writes.** Add a line to `content/letters.js`. Nothing else is needed.
+
 **News.** `tell` writes a private letter. `log` is public and appears on the big screen, so never `log` a secret. Types that also get a large card are listed in `news` in `public/table/main.js`.
 
 ## Easy to get wrong
@@ -120,7 +127,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 ## Before you finish
 
 1. `npm test` passes, with a new test for new rules.
-2. `npm run balance` still finishes its games if numbers changed. Give the before and after in the pull request.
+2. `npm run balance` still finishes its games if numbers or computer lords changed. Give the before and after in the pull request.
 3. Try it in the browser if it can be seen. Add a computer lord to play alone.
 4. Update this file, `docs/map.md` or `docs/status.md` if you made something in them untrue.
 5. Keep the change to one idea. Do not reformat or tidy unrelated code.

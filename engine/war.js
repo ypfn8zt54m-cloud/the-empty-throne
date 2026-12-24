@@ -5,7 +5,7 @@ import { TACTICS } from '../content/rules.js';
 import { findPath } from '../shared/world.js';
 import {
   P, N, clamp, rand, chance, pick, nid, log, tell, ask, honour, feel, has, remember, record,
-  allied, friendly, pactsBetween, lordName, holder, atCourt, killNpc, lands, skill,
+  allied, friendly, pactsBetween, lordName, holder, atCourt, killNpc, lands, skill, wrong,
 } from './core.js';
 
 export function makeArmy(S, owner, loc, men, extra = {}) {
@@ -157,6 +157,12 @@ function arrive(S, a, v) {
     goHome(S, a);
     return;
   }
+  // Breaking an oath must be a choice. Nobody ordered this if a friend took the land on the way.
+  if (a.against !== undefined && a.against !== v.owner && pactsBetween(S, a.owner, v.owner).length) {
+    tell(S, a.owner, 'army', `${lordName(S, v.owner)} took ${v.name} before you got there. You have a pact, so your army turned back.`);
+    goHome(S, a);
+    return;
+  }
   declareWar(S, a.owner, v);
   const defenders = S.armies.filter((x) => x.loc === v.id && x.owner === v.owner && ['camp', 'muster'].includes(x.status)).map((x) => x.id);
   if (!defenders.length && (v.b.walls || 0) > 0) return startSiege(S, v, a);
@@ -178,6 +184,7 @@ export function declareWar(S, by, v) {
   const t = v.owner;
   P(S, t).lastWar = S.turn;
   const pacts = pactsBetween(S, by, t);
+  wrong(S, t, by, 18 + pacts.length * 20);
   const isKing = S.throne.king === t || S.throne.king === by;
   const outlaw = S.throne.traitor === t;
   let cost = outlaw ? 0 : S.law?.id === 'truce' ? 8 : 4;
@@ -274,6 +281,7 @@ export function resolveBattle(S, b) {
       if (c === 'att') ap *= 1.12; else dp *= 1.12;
       S.pacts = S.pacts.filter((p) => !pactsBetween(S, h.pid, betrayed).includes(p));
       honour(S, h.pid, -28);
+      wrong(S, betrayed, h.pid, 60);
       P(S, h.pid).dread = clamp(P(S, h.pid).dread + 12);
       notes.push(`In the middle of the fighting, ${lordName(S, h.pid)} turned on ${lordName(S, betrayed)}.`);
       log(S, 'betrayal', `${lordName(S, h.pid)} betrayed ${lordName(S, betrayed)} in the middle of a battle.`, { pid: h.pid, prov: v.id });
@@ -449,6 +457,7 @@ export function runSieges(S) {
 export function takeProvince(S, v, a) {
   const by = a.owner, old = v.owner;
   v.siege = null;
+  wrong(S, old, by, 20);
   v.pop = Math.round(v.pop * 0.93);
   a.target = null; a.path = []; a.status = 'camp';
   if (v.kind === 'home') {

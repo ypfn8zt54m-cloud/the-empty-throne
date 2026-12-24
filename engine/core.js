@@ -64,6 +64,16 @@ export function honour(S, pid, v) {
   p.honour = clamp(p.honour + v);
 }
 
+// What one house remembers about another, 0 to 100. Only for wrongs the victim knows about, or believes.
+// Computer lords act on it. It fades with time, and is never shown.
+export const grudge = (p, q) => p.grudge?.[q] || 0;
+export function wrong(S, victim, by, v) {
+  if (victim == null || by == null || victim === by) return;
+  const p = P(S, victim);
+  p.grudge ??= {};
+  p.grudge[by] = clamp(grudge(p, by) + v);
+}
+
 export const pactsBetween = (S, a, b) => S.pacts.filter((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
 export const allied = (S, a, b) => a !== b && pactsBetween(S, a, b).some((x) => x.type !== 'peace');
 export const friendly = (S, a, b) => a === b || allied(S, a, b);
