@@ -12,7 +12,7 @@ S.landSeed, S.n
   -> unpackLand(data)      shared/land.js            restores terrain samplers on both screens
   -> growLand(world)       public/table/land.js      detailed relief, channel carving, textures and trees
   -> WarTable.build        public/table/scene.js     turns that into meshes, once per game
-  -> WarTable.sync(pub)    public/table/scene.js     castles, flags, sieges, seasons, on every update
+  -> WarTable.sync(pub)    public/table/scene.js     castles, flags, sieges, seasons, burned villages, on every update
 ```
 
 `public/connection.js` fetches one map per game generation and attaches the restored world to the latest state. Reconnects reuse the map. The phone uses the same coastline, ownership grid and roads as the table. The simulation has an independent private seed. Only the map seed appears in `pub.seed`.
@@ -21,8 +21,8 @@ S.landSeed, S.n
 |---|---|
 | `land.js` | `growLand`: 3D heightmap, masks and bridge placement |
 | `materials.js` | Shaders for land, sea, trees, stone, flags, wood. Shared values in `U` |
-| `build.js` | Castles, villages, bridges, ships, camps, soldiers, trees, flags |
-| `scene.js` | `WarTable`: camera, light, effects, battles, `build`, `sync`, `look`, `pick` |
+| `build.js` | Castles, towns, `hamlet` (a village) and `ruins`, bridges, ships, camps, soldiers, trees, flags |
+| `scene.js` | `WarTable`: camera, light, effects, battles, `build`, `sync`, `look`, `pick`, `syncVillages`, `makeFire` |
 
 ## Coordinates
 
@@ -31,19 +31,20 @@ S.landSeed, S.n
 
 ## What the two steps must return
 
-`makeWorld(seed, n)` returns `{ seed, n, shape, provinces, regions, locate, coast, elevation, isLake, roads, rivers }`.
+`makeWorld(seed, n)` returns `{ seed, n, shape, provinces, regions, locate, coast, elevation, isLake, roads, rivers, villages }`.
 
 - Each province: `id`, `name`, `kind` (`capital`, `home` or `wild`), `biome`, `resource`, `x`, `z`, `adj` (ids of neighbours), plus `homeOf` for homes.
 - `id` equals the position in the array. Id 0 is the capital. There are exactly `n` homes, with `homeOf` from 0 to `n - 1`.
-- `locate(x, z)` returns `{ id, edge }`: which province a point is in, and its distance to the border.
+- `locate(x, z)` returns `{ id, edge }`: which province a point is in, and its distance to the border. Near a border the surrounding cells vote, so that borders bend smoothly instead of following the grid.
+- Each village: `x`, `z`, `province`, `kind` (`farming`, `mill`, `herding`, `fishing`, `logging` or `mining`), `size` from 1 to 3, `name`, and `track`, the points from the village to the nearest road. Its place in the list is its id, in the rules as well. Maps saved before there were villages have an empty list.
 - At most 20 provinces: that is the size of `uOwner` in `materials.js`.
 - Every province must be reachable, and every resource must exist. `npm test` checks both.
 
 `growLand(world, progress)` returns `{ R, H, mapA, mapB, ids, I, height, trees, sample, pad, bridges }`.
 
 - `H`: the heights, one per grid cell. `height(x, z)` reads them smoothly.
-- `mapA`: river, forest, farmland, distance to border. `mapB`: shading, road, dryness. One byte each, used by the shaders.
-- `ids`: province ids on a finer 1024 grid (`I`), for sharp borders.
+- `mapA`: river, forest, farmland, distance to border. `mapB`: shading, road, dryness, and 255 minus how burned the ground is. One byte each, used by the shaders.
+- `ids`: province ids on a finer 2048 grid (`I`), for sharp borders.
 - `trees`: a list of `{ x, y, z, conifer, s, r, c }`.
 - `sample(name, x, z)`: reads `river`, `road`, `forest` or `farm`.
 
@@ -55,6 +56,17 @@ S.landSeed, S.n
 4. The survey counts shared dry borders. Four or more grid edges make a connection. The cheapest crossing joins two paths back to the towns. Beach and island ownership is filled afterwards and creates no marching links.
 5. The generator looks for nonadjacent homes two marches from the capital. It scores access to nearby provinces, assigns regions and resources, and remaps all IDs together. If no candidate passes every balance preference, it uses the best eligible candidate. A failed placement retries with another variation of the same shape.
 6. Each road is { a, b, points } with [x, z] pairs ordered from province a to b. The phone follows these points in either direction for march previews. The table cuts channels downhill in order of flow, paints roads, and builds a timber bridge at each crossing. Castle gates face a local road.
+7. `shared/villages.js` settles every territory with one to six villages: by streams and bays, near roads, on low ground, clear of towns and borders. At most two in five live by the sea.
+
+Mountains are few and low on purpose: Gabriel asked for that. `ranges` and `heights` in `geography.js` place them, and `growLand` keeps every peak under 6.5, below the towers of a castle. A test checks it.
+
+## Burning villages
+
+`burnt` in `publicView` lists the burned villages of a territory: `at` is when, in played time, and `by` whose banners were seen.
+
+- `syncVillages` swaps the houses for ruins 24 seconds after `at`, and `scorch` blackens the fields through the last channel of `mapB`.
+- `kindle` places flames, smoke and six riders. Their age comes from `gameTime()`, so a pause or a reload shows the right moment. The fire lasts a minute, the thin smoke about a season.
+- When people come back, `burnt` is gone and everything returns by itself.
 
 Use `makeWorld(seed, n, shape)` to exercise a specific template in tests. Only the table adds fine surface noise. Changes to shared generation require a server restart and fresh browser pages. Check both `npm test` and `npm run balance` after layout changes.
 

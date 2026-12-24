@@ -14,8 +14,11 @@ export function freezeClock() {
   refreshTimers();
 }
 
+// Played time right now, in milliseconds.
+export const gameTime = () => anchor + (running ? performance.now() - received : 0);
+
 function remaining(at) {
-  const ms = at - anchor - (running ? performance.now() - received : 0);
+  const ms = at - gameTime();
   const s = Math.max(0, Math.ceil(ms / 1000));
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
