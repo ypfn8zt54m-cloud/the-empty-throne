@@ -56,6 +56,13 @@ export const AMBITIONS = [
   { id: 'fortress', text: 'Raise your castle walls to level 4.' },
 ];
 
+// Raids on villages. One village burns for every `men` riders, `most` at the most. `town` is what the town itself is worth
+// beside its villages, whose sizes run from 1 to 3. `mask` is the chance that borrowed banners are believed.
+export const RAID = {
+  least: 100, men: 500, most: 3, seasons: 6, mask: 0.85, town: { capital: 14, home: 10, wild: 5 },
+  loot: { farming: { gold: 8, grain: 14 }, mill: { gold: 8, grain: 14 }, herding: { gold: 8, grain: 5, horses: 2 }, fishing: { gold: 8, grain: 5, salt: 3 }, logging: { gold: 8, timber: 5 }, mining: { gold: 10, iron: 3 } },
+};
+
 export const PRICES = { grain: 1.4, iron: 5, timber: 3.5, salt: 4, horses: 6 };
 // How long a season lasts in real minutes. The host picks one in the lobby.
 export const SEASON_MINUTES = { choices: [1, 2, 3], usual: 2 };

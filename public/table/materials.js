@@ -68,17 +68,25 @@ export function landMaterial(land) {
     tId: { value: tex(land.ids, land.I, THREE.RedFormat, false) },
   };
   uniforms.tId.value.unpackAlignment = 1;
-  return patch(new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, envMapIntensity: 0.35 }), {
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, envMapIntensity: 0.35 });
+  mat.userData.tB = uniforms.tB.value; // changes when villages burn
+  return patch(mat, {
     key: 'land', uniforms,
     head: /* glsl */`
       uniform sampler2D tA,tB,tId; uniform vec4 uOwner[20]; uniform float uFocus;
       float gRiver;
-      int idAt(vec2 c){ return int(texelFetch(tId,ivec2(clamp(c,0.,1023.)),0).r*255.+.5); }
+      int idAt(vec2 c){ return int(texelFetch(tId,ivec2(clamp(c,0.,2047.)),0).r*255.+.5); }
       vec4 own(vec2 c){ return uOwner[idAt(c)]; }
+      // Blends nine neighbours, so that the texels of the id map leave no steps along a border.
+      vec4 ownSoft(vec2 p){ vec2 b=floor(p+.5), f=p-b; vec2 w0=.5*(.5-f)*(.5-f), w1=.75-f*f, w2=.5*(.5+f)*(.5+f);
+        return w0.y*(w0.x*own(b+vec2(-1,-1))+w1.x*own(b+vec2(0,-1))+w2.x*own(b+vec2(1,-1)))
+          +w1.y*(w0.x*own(b+vec2(-1,0))+w1.x*own(b)+w2.x*own(b+vec2(1,0)))
+          +w2.y*(w0.x*own(b+vec2(-1,1))+w1.x*own(b+vec2(0,1))+w2.x*own(b+vec2(1,1))); }
     `,
     color: /* glsl */`
       vec2 uv0=(vW.xz+${HALF.toFixed(1)})/${(2 * HALF).toFixed(1)};
       vec4 A=texture2D(tA,uv0*${((RES - 1) / RES).toFixed(6)}+${(0.5 / RES).toFixed(6)}), B=texture2D(tB,uv0*${((RES - 1) / RES).toFixed(6)}+${(0.5 / RES).toFixed(6)});
+      A.b*=smoothstep(.35,.9,B.a); // fields that burned are gone
       float n1=fbm(vW.xz*.55), n2=vn(vW.xz*.11), n3=vn(vW.xz*4.5), up=vWN.y, y=vW.y;
       // Grass through the year
       vec3 lush=uSeason.x*vec3(.098,.138,.038)+uSeason.y*vec3(.092,.118,.032)+uSeason.z*vec3(.185,.125,.040)+uSeason.w*vec3(.20,.175,.105);
@@ -97,13 +105,15 @@ export function landMaterial(land) {
       // Rock on the slopes, sand by the sea
       float st=1.-up; float strata=vn(vec2(y*3.2+n1*2.,n2*3.));
       vec3 rock=mix(vec3(.115,.108,.105),vec3(.27,.245,.22),strata*.6+n1*.45);
-      float rk=smoothstep(.16,.34,st+(n1-.5)*.16+max(0.,y-6.)*.018); col=mix(col,rock,rk);
+      float rk=smoothstep(.16,.34,st+(n1-.5)*.16+max(0.,y-4.)*.03); col=mix(col,rock,rk);
       float sand=1.-smoothstep(.35,1.05,y+(n1-.5)*.6); col=mix(col,vec3(.42,.335,.205)*(.85+n1*.3),sand*(1.-rk));
       if(y<.12) col*=mix(vec3(.45,.62,.6),vec3(1.),smoothstep(-1.6,.12,y));
       // Roads
       col=mix(col,vec3(.31,.235,.15)*(.8+n3*.35),smoothstep(.12,.6,B.g)*step(.1,y)*.88);
+      // Burned ground
+      col=mix(col,mix(vec3(.018,.016,.015),vec3(.075,.066,.06),n1*n3*1.6),(1.-B.a)*.93);
       // Snow
-      float line=dot(uSeason,vec4(7.6,9.6,8.6,.2));
+      float line=dot(uSeason,vec4(5.4,7.2,6.2,.2));
       float snow=smoothstep(line-1.2,line+1.6,y+(n1-.5)*2.6+uSeason.w*(n2-.3)*3.)*smoothstep(.45,.2,st+(n1-.5)*.12);
       snow=max(snow,uSeason.w*smoothstep(.36,.12,st)*smoothstep(.2,.9,y)*(.66+n1*.4)); snow*=1.-smoothstep(.12,.6,B.g)*.55;
       col=mix(col,vec3(.72,.77,.86),clamp(snow,0.,1.)*.93);
@@ -114,15 +124,16 @@ export function landMaterial(land) {
       col=mix(col,rw,gRiver);
       col*=mix(1.,B.r,.92);
       // Ownership painted along the borders
-      { vec2 ip=uv0*1023., ib=floor(ip), iw=smoothstep(0.,1.,ip-ib); int id=idAt(ib+floor(ip-ib+.5));
-        vec4 o=mix(mix(own(ib),own(ib+vec2(1,0)),iw.x),mix(own(ib+vec2(0,1)),own(ib+vec2(1,1)),iw.x),iw.y); o.rgb/=max(o.a,.001); float land=smoothstep(.0,.3,y); float d=A.a*8.;
-        float band=(smoothstep(4.2,.1,d)*.46+.07)*(1.-rk*.45);
-        float aa=clamp(.5*fwidth(d),.10,.36);
-        float ln=1.-smoothstep(.36-aa,.36+aa,d);
+
+      { vec2 ip=uv0*2047.; int id=idAt(floor(ip+.5)); float d=A.a*8.;
+        vec4 o=d<1.?ownSoft(ip):uOwner[id]; o.rgb/=max(o.a,.001); o.a=smoothstep(.3,.7,o.a); float land=smoothstep(.0,.3,y);
+        float band=(smoothstep(4.2,.1,d)*.46+.07)*(1.-rk*.45)*mix(.3,1.,B.a); float ln=smoothstep(.46,.26,d);
         vec3 tint=o.rgb*(.55+.75*dot(col,vec3(.33)) *3.);
         col=mix(col,tint,band*o.a*land*(1.-gRiver*.7));
-        vec3 lc=mix(vec3(.045,.03,.02),o.rgb*.85,o.a); float dash=o.a>.5?1.:step(.42,fract((vW.x+vW.z)*.55));
-        col=mix(col,lc,ln*land*dash*(o.a>.5?.95:.5));
+        vec3 lc=mix(vec3(.045,.03,.02),o.rgb*.85,o.a); float dash=step(.42,fract((vW.x+vW.z)*.55));
+        // Only between two lands that belong to nobody. Next to a lord his own line is enough.
+        if(d<.5 && o.a<.5) dash*=1.-max(max(own(ip+vec2(7,0)).a,own(ip-vec2(7,0)).a),max(own(ip+vec2(0,7)).a,own(ip-vec2(0,7)).a));
+        col=mix(col,lc,ln*land*mix(dash*.5,.95,o.a));
         if(uFocus>=0. && abs(float(id)-uFocus)<.5) col*=1.18+.12*sin(uTime*3.); }
       col*=cloudShade(vW.xz,uTime);
       diffuseColor.rgb=col;
@@ -174,7 +185,7 @@ export function treeMaterial(conifer) {
     color: conifer ? /* glsl */`
       vec3 leaf=mix(vec3(.026,.062,.034),vec3(.052,.098,.040),vS)*(.75+.5*vColor.r);
       vec3 col=mix(vec3(.10,.065,.04),leaf,step(.5,vLeaf));
-      float sn=(uSeason.w*.95+smoothstep(6.5,9.,vW.y)*.6)*smoothstep(.25,.75,vWN.y+(vn(vW.xz*3.)-.5)*.4);
+      float sn=(uSeason.w*.95+smoothstep(4.8,6.8,vW.y)*.6)*smoothstep(.25,.75,vWN.y+(vn(vW.xz*3.)-.5)*.4);
       col=mix(col,vec3(.70,.75,.84),clamp(sn,0.,1.)*step(.5,vLeaf)); col*=cloudShade(vW.xz,uTime); diffuseColor.rgb=col;`
       : /* glsl */`
       vec3 spring=mix(vec3(.050,.088,.022),vec3(.105,.140,.036),vS), summer=mix(vec3(.034,.062,.018),vec3(.070,.098,.026),vS);

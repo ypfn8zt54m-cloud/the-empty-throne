@@ -45,15 +45,16 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | File | Job | Look for |
 |---|---|---|
 | `content/events.js` | Random events and council laws | `EVENTS`, `LAWS`. The format is explained at the top |
-| `content/rules.js` | Prices, buildings, plots, tactics, ambitions | `TAX`, `BUILDINGS`, `PLOTS`, `TACTICS`, `AMBITIONS` |
+| `content/rules.js` | Prices, buildings, plots, tactics, ambitions, raids | `TAX`, `BUILDINGS`, `PLOTS`, `TACTICS`, `AMBITIONS`, `RAID` |
 | `content/people.js` | Names, roles, traits, wants, hint texts | `ROLES`, `TRAITS`, `WANTS`, `HINTS` |
 | `engine/core.js` | Helpers used by all rules | `rand`, `chance`, `pick`, `tell`, `log`, `ask`, `feel`, `wrong`, `record`, `makeNpc` |
 | `engine/game.js` | Setup, actions, seasons, economy | `createGame`, `act`, `advanceTo`, `settle`, `STEPS`, `books`, `forecast`, `applyEffects` |
 | `engine/time.js` | Deadlines and the length of a season | `startClock`, `nextDueAt`, `DECISION` |
 | `engine/legacy.js` | Finishes old turn-based saves | `resumeLegacy` |
 | `engine/war.js` | Marching, battles, sieges, capture, crowning | `moveArmies`, `resolveBattle`, `runSieges`, `takeProvince`, `crown` |
+| `engine/raid.js` | Villages: burning them, what that costs the land, and people coming back | `settleVillages`, `ride`, `burn`, `waste`, `resettle` |
 | `engine/plots.js` | Spies, poison, clues, investigations | `runPlots`, `spyReports`, `hint`, `investigate` |
-| `engine/ai.js` | Computer lords: war, plots, answers | `botTurn`, `weigh` (where to march), `plan` (battles), `scheme` (plots), `botAnswer` |
+| `engine/ai.js` | Computer lords: war, plots, answers | `botTurn`, `weigh` (where to march), `ravage` (raids), `plan` (battles), `scheme` (plots), `botAnswer` |
 | `engine/envoy.js` | Computer lords: offers and broken oaths | `bargain`, `botOffer`, `cooling` |
 | `content/letters.js` | What computer lords write | `NOTES`, `COLD`, `REFUSALS` |
 | `engine/view.js` | Decides who may know what | `publicView`, `privateView` |
@@ -61,6 +62,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `server/lan.js` | Finds the Wi-Fi address for the join code | `lanAddress` |
 | `server/land.js`, `shared/land.js` | Generate the map in a worker and restore its public data on both screens | `drawLand`, `restoreLand`, `packLand`, `unpackLand` |
 | `shared/world.js`, `shared/realm.js`, `shared/geography.js`, `shared/paths.js` | Terrain, settlements, provinces, rivers and roads | `makeWorld`, `findPath`, `REGIONS` |
+| `shared/villages.js` | Where the villages lie, their names and their tracks | `settle` |
 | `shared/emblems.js` | Shield emblems | `EMBLEMS`, `shieldSVG` |
 | `public/phone/main.js` | Phone: connection, drawing, joining, taps | `draw`, `openSheet`, `openDecree`, `CLICK` (buttons) |
 | `public/phone/pages.js` | Phone: the five tabs, warnings and first tips | `PAGES`, `TIPS`, `warnings`, `promptCard` |
@@ -124,6 +126,8 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 - `books` in `engine/game.js` feeds both the season and the phone's `forecast`. Change income or food there, not in `economy`, or the forecast will lie.
 - The house limit is five: colours, regions and the map layout all assume it.
 - `n.captiveOf` can be a secret. After a kidnapping, `missing(S, n)` in `engine/core.js` is true until the captor is proven guilty or offers a ransom. Check it before telling anyone who holds a prisoner.
+- A raid is a `march` with a village in `raid`. Under borrowed banners the raider is a secret: `burnt.by` and the news name whose banners were seen, and only `S.truths` knows better.
+- `S.provinces[].villages` is missing in saves from before there were villages. Go through `standing` and `waste`, which allow for that.
 - `saves/` contains everybody's secrets. Never commit it, paste it or serve it.
 
 ## Before you finish

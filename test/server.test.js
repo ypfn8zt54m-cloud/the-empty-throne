@@ -28,7 +28,7 @@ function client(role, token, opts, address = '127.0.0.1') {
   let seq = 0;
   c.act = (a, n = ++seq) => c.send({ t: 'act', a, n, generation: c.state.generation, client: 'test' });
   c.ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === 'join') c.join = m; if (m.t === 'state') c.state = m; if (m.t === 'error') c.errors.push(m.text); if (m.t === 'token') c.token = m.token; });
-  return new Promise((r, x) => { c.ws.on('open', async () => { c.send({ t: 'hello', role, token }); await wait(120); r(c); }); c.ws.on('error', x); });
+  return new Promise((r, x) => { c.ws.on('open', async () => { c.send({ t: 'hello', role, token }); for (let i = 0; i < 100 && !(c.state && (role !== 'table' || c.join)); i++) await wait(50); await wait(70); r(c); }); c.ws.on('error', x); });
 }
 
 test('a table with two phones, a restart and a nosy neighbour', async (t) => {

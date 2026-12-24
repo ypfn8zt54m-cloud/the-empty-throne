@@ -36,6 +36,9 @@ test('engine and both displays reproduce the same terrain-first layout', () => {
   }
   assert.deepEqual(a.roads, b.roads);
   assert.deepEqual(a.rivers, b.rivers);
+  assert.ok(a.villages.length > 0);
+  assert.deepEqual(a.villages, b.villages);
+  assert.deepEqual(unpackLand({ ...data, villages: undefined }).villages, [], 'maps from before there were villages still open');
   assert.deepEqual(b.provinces, data.provinces);
   for (const p of game.provinces) {
     const town = a.provinces[p.id];
@@ -81,6 +84,20 @@ test('every supported shape has dry, distinct foundations and routes across real
       }
       assert.equal(crossings, 1, label);
     }
+    const names = new Set();
+    for (const v of w.villages) {
+      assert.ok(w.coast(v.x, v.z) > 0.8, label + ': a village in the water');
+      assert.equal(w.locate(v.x, v.z).id, v.province, label);
+      assert.ok(P.every((p) => Math.hypot(p.x - v.x, p.z - v.z) > pad(p) + 2.3), label + ': a village inside a town');
+      assert.ok(w.villages.every((u) => u === v || Math.hypot(u.x - v.x, u.z - v.z) > 5.4), label + ': villages on top of each other');
+      assert.ok(v.name !== 'Nowhere' && !names.has(v.name), label);
+      names.add(v.name);
+      // The track starts here and ends on a road.
+      const [x, z] = v.track.at(-1);
+      assert.deepEqual(v.track[0], [v.x, v.z]);
+      assert.ok(w.roads.some((r) => r.points.some(([a, b]) => Math.hypot(a - x, b - z) < 1.6)), label + ': a track leads nowhere');
+    }
+    assert.ok(P.every((p) => w.villages.some((v) => v.province === p.id)), label + ': a territory without villages');
     assert.ok(w.rivers.length);
     for (const line of w.rivers) {
       const [x, z] = line.at(-1);
@@ -108,6 +125,12 @@ test('3D terrain follows shared roads, river channels, settlement pads and the o
     assert.ok(land.height(x, z) > 0);
     assert.ok(land.sample('road', x, z) > 0.1);
   }
+  for (const v of world.villages) {
+    const y = land.height(v.x, v.z);
+    assert.ok(y > 0.5);
+    for (let i = 0; i < 8; i++) assert.ok(Math.abs(land.height(v.x + 1.2 * Math.cos(i), v.z + 1.2 * Math.sin(i)) - y) < 0.25);
+  }
+  assert.ok(land.H.every((y) => y < 7), 'no mountain towers over the castles');
   for (const line of world.rivers) for (const [x, z] of line) {
     if (world.coast(x, z) > 1) assert.ok(land.sample('river', x, z) > 0.25);
   }
