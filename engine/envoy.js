@@ -2,15 +2,13 @@
 import { GOODS } from '../shared/world.js';
 import { PRICES } from '../content/rules.js';
 import { NOTES, COLD } from '../content/letters.js';
-import { P, N, has, pick, ri, chance, lands, court, armiesOf, captives, allied, pactsBetween, tell, grudge } from './core.js';
+import { P, N, has, pick, ri, chance, lands, court, armiesOf, captives, allied, pactsBetween, tell, grudge, missing, unsolved } from './core.js';
 
 const size = (S, pid) => lands(S, pid).length;
 const say = (S, lines, who = '') => pick(S, lines).replace('{who}', who);
 const friends = (S, pid) => S.players.filter((q) => allied(S, pid, q.id));
 const family = (n) => ['ruler', 'spouse', 'heir'].includes(n.role);
 const ransom = (n) => (n.role === 'ruler' ? 170 : family(n) ? 110 : 70);
-// A kidnapping is still a mystery: neither side should talk about it.
-const secret = (S, n) => S.truths.some((t) => t.type === 'kidnap' && t.victim === n.court && !t.closed && t.expires > S.now && t.text.startsWith(n.name));
 
 // What a lord wants to keep in store. Goods below this are dear to them, goods above it are cheap.
 export function reserve(S, p) {
@@ -44,13 +42,14 @@ export function bargain(S, p, go) {
   const me = N(S, p.ruler), king = S.throne.king;
   const men = armiesOf(S, p.id).reduce((s, a) => s + a.men, 0);
 
+  // Naming a price is a confession, so a kidnapper waits until nobody is looking for proof.
   for (const n of captives(S, p.id)) {
     const q = others.find((o) => o.id === n.court);
-    if (q && !secret(S, n) && (family(n) || p.res.gold < 80) && send(q, { giveNpc: n.id, want: { gold: ransom(n) }, note: say(S, NOTES.ransom) })) return;
+    if (q && !(missing(S, n) && unsolved(S, n)) && (family(n) || p.res.gold < 80) && send(q, { giveNpc: n.id, want: { gold: ransom(n) }, note: say(S, NOTES.ransom) })) return;
   }
   for (const n of court(S, p.id)) {
     const q = n.captiveOf != null && family(n) && others.find((o) => o.id === n.captiveOf);
-    if (q && !secret(S, n) && p.res.gold > ransom(n) + 30 && send(q, { wantNpc: n.id, give: { gold: ransom(n) }, note: say(S, NOTES.buyback) })) return;
+    if (q && !missing(S, n) && p.res.gold > ransom(n) + 30 && send(q, { wantNpc: n.id, give: { gold: ransom(n) }, note: say(S, NOTES.buyback) })) return;
   }
 
   const strangers = others.filter((q) => !allied(S, p.id, q.id) && grudge(p, q.id) < 35);

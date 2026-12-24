@@ -359,6 +359,7 @@ function aftermath(S, l, by, v) {
 }
 export function capture(S, n, by, v) {
   n.captiveOf = by;
+  n.hidden = false; // everyone saw it. A kidnapping sets this to true afterwards
   n.captivity = (n.captivity || 0) + 1;
   if (n.role === 'ruler') for (const a of S.armies) if (a.owner === n.court) a.lead = false;
   n.resolve = Math.round(clamp(n.loyalty * 0.9 + 10));

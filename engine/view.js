@@ -1,6 +1,6 @@
 // What each screen is allowed to know. Anything secret must be filtered here,
 // because friends share a Wi-Fi network and curiosity is a powerful thing.
-import { P, N, court, captives, armiesOf, lands, lordName, holder, has } from './core.js';
+import { P, N, court, captives, missing, armiesOf, lands, lordName, holder, has } from './core.js';
 import { active, levyRoom, forecast } from './game.js';
 import { hint } from './plots.js';
 import { REGIONS } from '../shared/world.js';
@@ -52,8 +52,8 @@ export function privateView(S, pid) {
     decree: S.v === 1 ? p.decree : p.decreeAt > S.now,
     word: S.v === 1 ? p.word : p.wordAt > S.now,
     court: court(S, pid).map((n) => ({
-      ...person(n), captiveOf: n.captiveOf, sick: n.sick > 0,
-      hint: n.role === 'ruler' ? null : n.captiveOf != null ? `is held by ${lordName(S, n.captiveOf)}` : n.age < 8 ? 'is a small child' : hint(S, n),
+      ...person(n), away: n.captiveOf != null, captiveOf: missing(S, n) ? null : n.captiveOf, sick: n.sick > 0,
+      hint: n.role === 'ruler' ? null : missing(S, n) ? 'is missing' : n.captiveOf != null ? `is held by ${lordName(S, n.captiveOf)}` : n.age < 8 ? 'is a small child' : hint(S, n),
       want: n.want, memory: n.memory.slice(-3),
       double: n.double && n.agentOf != null ? { by: n.agentOf, lie: n.lie } : null,
       secret: has(n, 'drunkard') || (spymaster && spymaster.id !== n.id && spymaster.skill >= 8 && (n.id + S.turn) % 5 === 0) ? n.secret : null,
@@ -63,7 +63,7 @@ export function privateView(S, pid) {
     others: S.players.filter((o) => o.id !== pid).map((o) => ({
       id: o.id,
       court: court(S, o.id).filter((n) => n.captiveOf == null).map((n) => ({ id: n.id, name: n.name, sex: n.sex, role: n.role, age: n.age, face: n.face, trait: n.traits[0], court: n.court, mine: n.agentOf === pid })),
-      holds: captives(S, o.id).filter((n) => n.court === pid).map((n) => n.id),
+      holds: captives(S, o.id).filter((n) => n.court === pid && !missing(S, n)).map((n) => n.id),
     })),
     lands: lands(S, pid).map((v) => ({
       id: v.id, name: v.name, kind: v.kind, resource: v.resource, pop: v.pop, unrest: Math.round(v.unrest), garrison: v.garrison, b: v.b,

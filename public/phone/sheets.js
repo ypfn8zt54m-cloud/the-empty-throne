@@ -74,7 +74,7 @@ export const SHEETS = {
 
   person() {
     const m = me(), n = m.court.find((x) => x.id === Number(G.F.id)); if (!n) return `${head('Gone')}<p>They are no longer at your court.</p>`;
-    const can = m.canOrder && !m.word, first = esc(n.name.split(' ')[0]), here = n.captiveOf == null;
+    const can = m.canOrder && !m.word, first = esc(n.name.split(' ')[0]), here = !n.away;
     const word = (k, t, d) => act('word', t, d, `data-v="${k}" data-id="${n.id}" ${can && (k !== 'gift' || m.res.gold >= 25) ? '' : 'disabled'}`);
     return `${head(esc(n.name))}<div class="big">${portrait(n)}<div><p><b>${title(n.role)}, ${n.age} years old</b></p><p>${cap(n.traits.join(' and '))}${ROLES[n.role] ? `. ${cap(n.skill)} at the job` : ''}.</p></div></div>
       <div class="leaf"><p>${n.hint ? `${first} ${esc(n.hint)}, and ${esc(WANTS[n.want].text)}.` : 'This is you.'}</p>${n.secret ? `<p>You have learned that ${first} ${esc(n.secret)}.</p>` : ''}</div>

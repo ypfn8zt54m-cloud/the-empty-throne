@@ -74,8 +74,9 @@ function resolve(S, x) {
     killNpc(S, n, 'poison');
     tell(S, x.by, 'plot', `${n.name} drank it.${wasRuler ? ' House ' + t.house + ' has a new head.' : ''}`);
   } else if (x.type === 'kidnap') {
-    record(S, 'kidnap', x.by, x.target, `${n.name} was taken in the night.`, evidence(S, x, 'The window was forced. There are three sets of footprints in the mud.'));
+    record(S, 'kidnap', x.by, x.target, `${n.name} was taken in the night.`, evidence(S, x, 'The window was forced. There are three sets of footprints in the mud.')).npc = n.id;
     capture(S, n, x.by, null);
+    n.hidden = true;
     S.log.pop(); // capture announces the captor's prize publicly; a kidnapping stays quiet
     log(S, 'captive', `${n.name} of House ${t.house} has vanished.`, { pid: x.target, prov: t.home });
     tell(S, x.target, 'mystery', `${n.name} did not come down to breakfast. The bed is cold. You could investigate.`);
