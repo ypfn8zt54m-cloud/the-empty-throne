@@ -24,16 +24,20 @@ export function map(key, { from = null, to = null } = {}) {
   if (shown && places[key]) places[key].x = shown.parentElement.scrollLeft; // it is about to be replaced
   const path = from != null && to != null ? findPath(pub().provinces, from, to) : null;
   const road = path && path.map((id, i) => way(i ? path[i - 1] : from, id)).join('');
+  const ashes = (v) => (v.burnt ?? []).map(({ id }) => { const { x, y } = chart.land.villages[id]; return `<path class="ash" d="M${chart.x(x) - 3} ${chart.y(y) - 3}l6 6m0-6l-6 6"/>`; }).join('');
   const badge = (cls, name, x, y) => `<g class="badge ${cls}" transform="translate(${x} ${y})"><circle r="8.5"/>${icon(name, 13).replace('<svg ', '<svg x="-6.5" y="-6.5" ')}</g>`;
   const marks = pub().provinces.map((v) => {
     const s = spots[v.id], lord = homeOf(v);
     const sign = lord ? shieldSVG(player(v.owner ?? lord.id).color, lord.emblem, 17).replace('<svg ', '<svg x="-8.5" y="-20" ')
       : v.kind === 'capital' ? icon('crown', 21).replace('<svg ', '<svg class="crown" x="-10.5" y="-42" ') : badge('', GOOD_ICON[v.resource] ?? 'coins', 0, -17);
-    return `<g data-id="${v.id}"><g transform="translate(${s.x} ${s.y})">${sign}${v.siege ? badge('fire', 'fire', 20, -13) : ''}${armies.has(v.id) ? badge('camp', 'flag', -20, -13) : ''}</g><text class="${v.kind}" x="${s.name.x}" y="${s.name.y}">${esc(v.name)}</text></g>`;
+    return `<g data-id="${v.id}">${ashes(v)}<g transform="translate(${s.x} ${s.y})">${sign}${v.siege ? badge('fire', 'fire', 20, -13) : ''}${armies.has(v.id) ? badge('camp', 'flag', -20, -13) : ''}</g><text class="${v.kind}" x="${s.name.x}" y="${s.name.y}">${esc(v.name)}</text></g>`;
   }).join('');
   const picked = to == null ? '' : area((l) => l === to);
   return `<div class="map wide"><div class="roll"><div class="sheet" data-map="${key}" data-aim="${to ?? from ?? ''}" style="width:${wide}px;height:${HIGH}px"><svg viewBox="0 0 ${wide} ${HIGH}" width="${wide}" height="${HIGH}" role="img" aria-label="Map of the realm">${picked ? `<path class="chosen under" d="${picked}"/><path class="chosen" d="${picked}"/>` : ''}${road ? `<path class="halo" d="${road}"/><path class="road" d="${road}"/>` : ''}${marks}</svg></div></div>${[[-1, 'West'], [1, 'East']].map(([d, t]) => `<button class="edge" data-a="pan" data-v="${d}" aria-label="${t}">${icon('arrow', 22)}</button>`).join('')}</div>`;
 }
+
+// The villages of a territory, once the land has arrived: { id, name, kind, size }.
+export const villagesOf = (prov) => (chart?.key === landKey() ? chart.land.villages.flatMap((v, id) => (v.province === prov ? [{ id, ...v }] : [])) : []);
 
 // The territory under a tap, or null for the open sea. Lifting a finger after a drag is not a tap.
 export function tapped(e, el) {

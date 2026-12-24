@@ -156,7 +156,7 @@ function news(pub) {
     showCard(`<h2>Battle at ${esc(v.name)}</h2><div class="sides"><div>${side(pub.battle.att)}</div><i>against</i><div>${side(pub.battle.def)}</div></div><p>Battle plans are secret. ${pub.paused ? 'Game paused.' : timer(pub.battle.due)}</p>`, 0);
   }
   if (!pub.battle && news.battle != null) { news.battle = null; hideCard(); }
-  for (const l of pub.log) if (l.id > lastLog) { lastLog = l.id; if (['battle', 'capture', 'crown', 'betrayal', 'victory', 'execution', 'death', 'siege', 'council', 'revolt', 'fire'].includes(l.type)) queue.push(l); }
+  for (const l of pub.log) if (l.id > lastLog) { lastLog = l.id; if (['battle', 'capture', 'crown', 'betrayal', 'victory', 'execution', 'death', 'siege', 'council', 'revolt', 'fire', 'raid'].includes(l.type)) queue.push(l); }
   if (queue.length > 7) queue.splice(0, queue.length - 7);
   next();
 }
@@ -166,8 +166,8 @@ function next() {
   while (queue.length > 1 && queue[0].turn < pub.turn - 1) queue.shift(); // old news is no news
   const l = queue.shift();
   next.busy = true;
-  if (l.prov != null && !table.battle && !table.held) { table.lookProvince(l.prov); table.passing = true; } // only a visit
-  const big = { battle: 6500, crown: 6000, victory: 0, capture: 4800, betrayal: 5200, council: 5200 }[l.type] ?? 3800;
+  if (l.prov != null && !table.battle && !table.held) { if (l.villages?.length && table.lookVillage) table.lookVillage(l.villages[0]); else table.lookProvince(l.prov); table.passing = true; } // only a visit
+  const big = { battle: 6500, crown: 6000, victory: 0, capture: 4800, betrayal: 5200, council: 5200, raid: 6500 }[l.type] ?? 3800;
   if (l.type === 'victory') {
     const w = pub.players[l.pid]; bell(5); table.lookProvince(0);
     showCard(`${shieldSVG(w.color, w.emblem, 150)}<h2>House ${esc(w.house)}</h2><p>${esc(l.text)}</p>`, 0, 'victory');
@@ -194,7 +194,7 @@ const release = (e) => {
   const v = state.pub.provinces[id], o = v.owner != null ? state.pub.players[v.owner] : null;
   table.lookProvince(id);
   const walls = ['no walls', 'a simple wall', 'strong walls', 'great walls', 'walls nobody has ever broken'][v.walls];
-  $('place').innerHTML = `<h3>${esc(v.name)}</h3><p>${o ? `Held by House ${esc(o.house)}` : v.kind === 'capital' ? 'Held by the old royal guard' : 'Belongs to nobody'}, with ${walls}.${v.resource ? ` Known for its ${v.resource}.` : state.pub.throne.king == null ? ' The empty throne is here.' : ' The king sits here.'}${v.siege ? ` Under siege by House ${esc(state.pub.players[v.siege.by].house)}.` : ''}</p>`;
+  $('place').innerHTML = `<h3>${esc(v.name)}</h3><p>${o ? `Held by House ${esc(o.house)}` : v.kind === 'capital' ? 'Held by the old royal guard' : 'Belongs to nobody'}, with ${walls}.${v.resource ? ` Known for its ${v.resource}.` : state.pub.throne.king == null ? ' The empty throne is here.' : ' The king sits here.'}${v.siege ? ` Under siege by House ${esc(state.pub.players[v.siege.by].house)}.` : ''}${v.burnt?.length ? ` ${v.burnt.length === 1 ? 'One village lies' : `${v.burnt.length} villages lie`} in ashes.` : ''}</p>`;
 };
 for (const id of ['view', 'map']) { $(id).addEventListener('pointerdown', press); $(id).addEventListener('pointerup', release); }
 $('btnView').onclick = () => { $('place').innerHTML = ''; table.overview(2.4); };

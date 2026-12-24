@@ -9,6 +9,7 @@ import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
 import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
 import { nextDueAt } from '../engine/time.js';
+import { settleVillages } from '../engine/raid.js';
 import { resumeLegacy, force } from '../engine/legacy.js';
 import { publicView, privateView } from '../engine/view.js';
 import { SEASON_MINUTES } from '../content/rules.js';
@@ -342,6 +343,7 @@ const HOST = {
     const found = await findLand(id, s.state);
     const legacy = s.state.v === 1;
     if (legacy) resumeLegacy(s.state);
+    if (found.land) settleVillages(s.state, JSON.parse(found.land)); // a save from before villages could burn
     if (s.state.v === 2) { s.state.paused = true; s.state.pauseReason = 'Save loaded'; }
     room = { id: legacy ? id + '-' + crypto.randomBytes(3).toString('hex') : id,
       state: s.state, seats: s.seats, seen: new Set(), drawing: false, ...found };

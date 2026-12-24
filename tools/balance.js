@@ -7,7 +7,7 @@ import { nextDueAt } from '../engine/time.js';
 import { fairness } from '../engine/realm.js';
 import { fairLand } from '../server/land.js';
 
-const COUNTED = ['battle', 'siege', 'capture', 'revolt', 'death', 'betrayal', 'plot'];
+const COUNTED = ['battle', 'siege', 'capture', 'revolt', 'death', 'betrayal', 'plot', 'raid'];
 
 // Plays one game to the end and gives what happened. `home` is the winner's territory.
 function play(seed, n, land) {

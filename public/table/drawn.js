@@ -124,6 +124,7 @@ export class DrawnMap {
     this.wish = { view: this.aim(x, y, Math.min(CLOSEST, z * fit)) }; this.passing = false; this.glide = null;
   }
   lookProvince(id) { const p = this.at?.w.provinces[id]; if (p) this.look(p.x, p.y, p.kind === 'capital' ? 3.8 : p.kind === 'home' ? 4.2 : 4.6); }
+  lookVillage(id) { const v = this.at?.w.villages[id]; if (v) this.look(v.x, v.y, 7); }
   overview(secs) { this.wish = { view: { ...this.home }, secs }; this.passing = false; this.glide = null; }
 
   pick(clientX, clientY) {

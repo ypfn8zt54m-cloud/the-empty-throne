@@ -10,7 +10,7 @@ Every game is fought over a new land, drawn like an old atlas. It has villages, 
 
 The phone has Martin's look: the decree letter with its seal, a map for marching, a forecast of every store, warnings before food or gold runs out, and tips during the first year.
 
-Lobby and joining by QR code, computer lords, a new land for every game, the drawn map with seasons, taxes and economy, building, armies, secret marches, battles with secret plans, sieges, vassals, court and hints, spies and double agents, poison, kidnapping, arson, rumours, clues and accusations, prisoners and ransom, trade, treaties, random events, the yearly council, the crown, winning, saving and loading.
+Lobby and joining by QR code, computer lords, a new land for every game, the drawn map with seasons, taxes and economy, building, armies, secret marches, burning villages, under your own banners or borrowed ones, battles with secret plans, sieges, vassals, court and hints, spies and double agents, poison, kidnapping, arson, rumours, clues and accusations, prisoners and ransom, trade, treaties, random events, the yearly council, the crown, winning, saving and loading.
 
 Computer lords hold grudges, offer trades, ransoms, alliances and threats, learn which battle plans you like, plot when they have a reason, and close in on a new king. They warn you once before they break a pact.
 
@@ -24,7 +24,7 @@ Computer lords hold grudges, offer trades, ransoms, alliances and threats, learn
 
 ## In the design but not built
 
-- Founding new villages, and burning them. The villages on the map are only scenery so far. A burnt one can already be drawn: set `ruin` on it.
+- Founding new villages, or paying to rebuild burned ones. People come back by themselves after six quiet seasons.
 - Mountains and rivers that slow armies down. Only borders count.
 - Blackmail. People have secrets (`SECRETS` in `content/people.js`) and a good spymaster can reveal them, but there is nothing to do with them yet.
 - Each lord seeing their own version of the map. The phone map shows only what is public, and your own camps.

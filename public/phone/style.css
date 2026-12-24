@@ -91,7 +91,7 @@ main{padding:14px 14px calc(96px + env(safe-area-inset-bottom));max-width:560px;
 .map{background:#0a2532;border:1px solid var(--edge);border-radius:4px;overflow:hidden;cursor:pointer}
 .map>svg{width:100%;height:auto;color:#2f190c}.map text{font:10.5px var(--serif);text-anchor:middle;fill:#26130a;stroke:#eedfbc;stroke-width:2.6px;paint-order:stroke;stroke-linejoin:round}
 .map .halo,.map .road,.chosen{fill:none;stroke-linecap:round;stroke-linejoin:round}.halo{stroke:#f3e4c0;stroke-width:5}.road{stroke:#8c1a1c;stroke-width:2.4;stroke-dasharray:1 5}
-.map .fire{color:#b3240f}.map .camp{color:#6e0f12}
+.map .fire{color:#b3240f}.map .ash{fill:none;stroke:#6b150c;stroke-width:1.9;stroke-linecap:round}.map .camp{color:#6e0f12}
 .map.wait{display:grid;place-items:center;cursor:default}.map.wait p{font:italic 19px var(--serif);color:var(--dim)}
 .map.wide{position:relative;background:#183a4b}.roll{overflow:auto hidden;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}.roll::-webkit-scrollbar{display:none}
 .sheet{position:relative;margin:auto}.sheet canvas{position:absolute;inset:0;width:100%;height:100%}.sheet>svg{position:relative;color:#2f190c}

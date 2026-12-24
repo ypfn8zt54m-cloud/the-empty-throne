@@ -5,7 +5,7 @@ import { PLOTS, PRICES } from '/content/rules.js';
 import { timer } from '/clock.js';
 import { icon, sigil, faces, SEASON_ICON } from './art.js';
 import { portrait } from './portrait.js';
-import { map } from './map.js';
+import { map, villagesOf } from './map.js';
 import { G, me, pub, player, prov, house, personById, title, esc, cap, plural, btn, good, words } from './common.js';
 
 // ---------------------------------------------------------------- pieces
@@ -102,7 +102,7 @@ export const PAGES = {
     const place = G.look != null && prov(G.look), besieged = m.lands.filter((v) => v.siege);
     return `${besieged.map((v) => `<section class="warn siege">${icon('fire', 30)}<div><h3>${esc(v.name)}</h3></div>${siegeDef(v)}</section>`).join('')}
     ${map('look', { to: G.look ?? null })}
-    ${place ? `<section class="slab"><h3>${esc(place.name)}</h3><p>${about(place)}</p>${place.owner !== m.me && m.armies.some((a) => a.status === 'camp') ? btn('marchTo', 'March here', 'primary', `data-v="${place.id}"`) : ''}</section>` : none('Tap a land to see who holds it. Flags mark your camps.')}
+    ${place ? `<section class="slab"><h3>${esc(place.name)}</h3><p>${about(place)}</p>${place.owner !== m.me && m.armies.some((a) => a.status === 'camp') ? `<div class="actions">${place.burnt && villagesOf(place.id).length > place.burnt.length ? btn('raidTo', 'Burn villages', '', `data-v="${place.id}"`) : ''}${btn('marchTo', 'March here', 'primary', `data-v="${place.id}"`)}</div>` : ''}</section>` : none('Tap a land to see who holds it. Flags mark your camps.')}
     ${heading('Your armies')}${m.armies.map(army).join('') || none('You have no soldiers in the field.')}
     <button class="action wide primary" data-a="decree" data-v="raise">${icon('war', 20)}Raise soldiers</button>
     ${m.sieges.length ? heading('Your sieges') + m.sieges.map((s) => `<section class="slab"><h3>${esc(s.name)}</h3><p>They have food for about ${plural(s.supplies, 'season')}.</p>${orders([['starve', 'Starve'], ['storm', 'Storm'], ['bribe', 'Bribe'], ['lift', 'Leave']], s.id, s.order)}<p>A bribe costs 120 gold and works best if someone inside hates their lord. Next order in ${timer(s.due)}.</p></section>`).join('') : ''}
@@ -129,11 +129,12 @@ export const PAGES = {
 const row = (n, sheet, sub, hint, tag = '') => `<button class="row" data-a="open" data-s="${sheet}" data-id="${n.id}"><span class="person">${portrait(n)}</span><span><b>${esc(n.name)}</b><small>${sub}</small>${tag}${hint ? `<i>${esc(hint)}</i>` : ''}</span>${icon('arrow', 17)}</button>`;
 const face = (n) => row(n, 'person', `${title(n.role)}, ${n.age}`, n.hint, `${n.double ? `<strong>Lying to ${house(n.double.by)} for you</strong>` : ''}${n.sick ? '<strong>Gravely ill</strong>' : ''}`);
 
-export const about = (v) => `${v.owner == null ? (v.kind === 'capital' ? 'Held by the royal guard' : 'Belongs to nobody') : v.owner === me().me ? 'Yours' : `Held by ${house(v.owner)}`}${v.resource ? `. Rich in ${v.resource}` : ''}. ${['', 'Few people', 'A small town', 'Many people', 'A great city'][v.size]}, ${v.walls ? `walls of level ${v.walls}` : 'no walls'}${v.siege ? `. Besieged by ${house(v.siege.by)}` : ''}.`;
+export const about = (v) => `${v.owner == null ? (v.kind === 'capital' ? 'Held by the royal guard' : 'Belongs to nobody') : v.owner === me().me ? 'Yours' : `Held by ${house(v.owner)}`}${v.resource ? `. Rich in ${v.resource}` : ''}. ${['', 'Few people', 'A small town', 'Many people', 'A great city'][v.size]}, ${v.walls ? `walls of level ${v.walls}` : 'no walls'}${v.siege ? `. Besieged by ${house(v.siege.by)}` : ''}.${ashes(v)}`;
+const ashes = (v) => { const n = v.burnt?.length; return n ? ` ${n === villagesOf(v.id).length ? 'Every village lies in ashes.' : `${plural(n, 'village')} burned down.`}` : ''; };
 
 function army(a) {
   const m = me(), here = esc(prov(a.loc).name), g = a.general && personById(a.general), mine = prov(a.loc).owner === m.me;
-  const what = { arrived: 'Waiting outside the battle', muster: `Gathering at ${here}. Ready in ${timer(a.due)}`, camp: `Camped at ${here}`, march: `Marching to ${esc(prov(a.target ?? m.home).name)}. ${timer(a.due) || plural(a.eta, 'season')} away`, siege: `Besieging ${here}`, battle: 'In battle' }[a.status];
+  const what = { arrived: 'Waiting outside the battle', muster: `Gathering at ${here}. Ready in ${timer(a.due)}`, camp: `Camped at ${here}`, march: `${a.raid != null ? 'Riding to burn villages at' : 'Marching to'} ${esc(prov(a.target ?? m.home).name)}. ${timer(a.due) || plural(a.eta, 'season')} away`, siege: `Besieging ${here}`, battle: 'In battle' }[a.status];
   const act = [
     a.status === 'march' && a.target !== m.home && btn('recall', 'Turn back', '', `data-id="${a.id}"`),
     a.status === 'camp' && a.loc !== m.home && btn('recall', 'Bring home', '', `data-id="${a.id}"`),

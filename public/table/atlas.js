@@ -321,6 +321,7 @@ const TALL = { capital: 60, home: 40, wild: 28 };
 // Who holds what right now: an outline, a colour, a shield and a place for the name of each house.
 export function gather(at, pub) {
   const { w, o } = at; pub.provinces.forEach((v, i) => { w.provinces[i].now = v; });
+  for (const v of w.villages) v.ruin = null; for (const v of pub.provinces) for (const b of v.burnt ?? []) w.villages[b.id].ruin = b; // when it burned, and under whose banners
   const owner = pub.provinces.map((v) => v.owner ?? -1), key = owner.join() + pub.players.map((p) => p.color + p.emblem + p.house);
   if (at.realms?.key === key) return at.realms;
   const list = pub.players.map((p) => {

@@ -3,9 +3,10 @@
 import { mulberry, makeNoise } from '/shared/world.js';
 import { W, H, GW, GH, CELL, Heap, cellOf } from '/shared/land.js';
 import { TAU, lerp, clamp, smoothstep, gather } from './atlas.js';
+import { gameTime } from '/clock.js';
 import { homesOf, suburb, townSize, flagTop, vassalPole } from './paint.js';
 import { wallsOut } from './towns.js';
-import { SMOKE, BLACK, SPRAY, COLD, sheet, put, puff, hash, cogs, boats, traffic, people, herd, mills, flags, wave, flames, glow, bird, stain } from './figures.js';
+import { SMOKE, BLACK, DUST, SPRAY, COLD, sheet, put, puff, hash, cogs, boats, traffic, people, herd, mills, horsemen, flags, wave, flames, glow, bird, stain } from './figures.js';
 import { battles, siege, battleSpot } from './battle.js';
 export { battleSpot };
 
@@ -141,13 +142,37 @@ function villages(e) {
   const names = z < 1.25 ? at.nameBoxes ?? [] : [];
   for (const v of at.w.villages) {
     if (!seen(v)) continue; const homes = homesOf(v), id = hash(v.x, v.y);
-    if (v.ruin) { plume(e, v.x, v.y - 1, id, 0.6 * big, BLACK, 7); ctx.globalAlpha = 1; continue; }
+    if (v.ruin) { burning(e, v, homes, id); continue; }
     if (z > 3) { const s = people(px * 0.8), n = (season === 3 ? 2 : 3) + v.size * 2; for (const m of folk(at, v, homes, n)) { const c = along(m, t, 5); put(ctx, s, c.still ? 4 : Math.floor(c.s * 2.9) & 3, m.kind * 2 + (c.dx >= 0 ? 0 : 1), c.x, c.y, 0.8); } }
     if (z < 1.25) { if (names.some((b) => b && v.x + 26 > b[0] && v.x < b[2] && v.y > b[1] && v.y - 26 < b[3])) continue; // smoke would hide the name of a town
       const s = 1.75 + v.size * 0.16; ctx.globalAlpha = season === 3 ? 0.6 : 1; put(ctx, far, ((t * 0.7 + id) * 24) % 24 | 0, (id * 97) & 3, v.x + 2.9 + s * 0.58, v.y - 1.2 - s * 2.2, 1.15 * cold); continue; }
     const n = z < 2.2 ? 1 : z < 4 ? 2 : v.size + 1; for (let i = 0; i < n; i++) { const h = homes[(i * 3 + 1) % homes.length]; if (h[2] !== 'church') plume(e, h[0] + h[3] * 0.58, h[1] - h[3] * 2.2, id + i * 0.31, clamp(4 / z, 1, 1.7) * cold, SMOKE, 9); }
   }
   ctx.globalAlpha = 1;
+}
+
+// A village on fire. The roofs burn for a minute while the raiders ride round them, then it smoulders until the next season.
+const BLAZE = 60000;
+function burning(e, v, homes, id) {
+  const { ctx, pub, t, z, px, big } = e, age = gameTime() - v.ruin.at, heat = 1 - smoothstep(BLAZE * 0.55, BLAZE, age), cold = smoothstep(0.8, 1.2, age / pub.seasonMs); if (cold >= 1) return;
+  const far = z < 1.25, at = homes.filter((h, i) => h[2] !== 'church' && (!far || i % 2 === 0)).map((h) => (far ? [v.x + (h[0] - v.x) * 0.7, v.y + (h[1] - v.y) * 0.7] : h)); if (!at.length) return;
+  if (heat <= 0) { for (let i = 0; i < (far ? 1 : 3); i++) { const h = at[Math.floor(((i + 0.5) / 3) * at.length)]; plume(e, h[0], h[1] - 0.6, id + i * 0.31, (i === 1 || far ? 0.8 : 0.55) * lerp(1, big, 0.7) * (1 - cold * 0.7), BLACK, 9); } ctx.globalAlpha = 1; return; }
+  const n = z < 2 ? 2 : 3; for (let i = 0; i < n; i++) { const h = at[Math.floor(((i + 0.5) / n) * at.length)]; plume(e, h[0], h[1] - 1.6, id + i * 0.31, (0.75 + heat * (i ? 0.3 : 0.6)) * lerp(1, big, 0.7), BLACK, 12); }
+  ctx.globalCompositeOperation = 'lighter'; for (const [i, h] of at.entries()) { ctx.globalAlpha = heat * (0.5 + Math.sin(t * 8 + i * 2) * 0.08 + Math.sin(t * 13 + i) * 0.06); glow(ctx, h[0], h[1] - 0.8, 5 * big); } ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  const men = z > 1.5 && age < BLAZE * 0.75 ? riders(e, v, age / BLAZE) : [], fire = flames(px * big), all = [...at.map((h, i) => ({ y: h[1], h, i })), ...men].sort((a, b) => a.y - b.y);
+  for (const o of all) {
+    if (o.draw) { o.draw(); continue; }
+    for (const [dx, k] of [[-0.55, 0.7], [0.45, 0.95]]) { const size = k * big * heat * (0.72 + hash(o.i, dx) * 0.45); if (size > 0.1) put(ctx, fire, (t * 11 + o.i * 5 + dx * 9 + 9) % 12 | 0, o.i & 1, o.h[0] + dx, o.h[1] - 0.1, size); }
+  }
+  ctx.globalAlpha = heat * 0.9; ctx.fillStyle = '#ffb45a'; for (let i = 0; i < 14 && z > 1.5; i++) { const p = (t * (0.22 + hash(i, 5) * 0.16) + hash(i, 3)) % 1, h = at[i % at.length], r = 0.09 * (1 - p); ctx.fillRect(h[0] + (p * 5 + p * p * 6) * e.wind + Math.sin(t * 3 + i) * 0.5, h[1] - 1 - p * 11, r * 2, r * 2); } ctx.globalAlpha = 1; // sparks
+}
+// Six horsemen gallop round the houses, then ride off with their loot.
+function riders({ ctx, pub, t, px, season }, v, p) {
+  const lord = pub.players[v.ruin.by]; if (!lord) return []; const sheet = horsemen(lord.color, px, false), away = smoothstep(0.55, 0.75, p), rx = 9.5 + v.size * 2.4, ry = rx * 0.6;
+  return Array.from({ length: 6 }, (_, i) => {
+    const a = t * 0.55 + (i / 6) * TAU + hash(i, 7) * 0.5, x = v.x + Math.cos(a) * rx * (1 + away * 1.6), y = v.y + 1 + Math.sin(a) * ry * (1 + away * 1.6), left = -Math.sin(a) < 0 ? 1 : 0;
+    return { y, draw() { ctx.globalAlpha = 1 - away; for (let j = 1; j < 4 && season !== 3; j++) { ctx.globalAlpha = (0.26 - j * 0.06) * (1 - away); puff(ctx, DUST, i + j, x + (left ? 1 : -1) * j * 1.3, y - 0.2 * j, 0.7 + j * 0.3); } ctx.globalAlpha = 1 - away; put(ctx, sheet, Math.floor(t * 9 + i * 2) % 6, left, x, y, 0.85); if (i % 2 === 0) { ctx.globalCompositeOperation = 'lighter'; glow(ctx, x + (left ? -0.6 : 0.6), y - 3, 1.5); ctx.globalCompositeOperation = 'source-over'; } ctx.globalAlpha = 1; } };
+  });
 }
 
 function towns(e) {

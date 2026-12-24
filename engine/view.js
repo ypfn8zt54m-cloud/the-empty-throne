@@ -31,6 +31,7 @@ export function publicView(S) {
       size: v.pop < 3000 ? 1 : v.pop < 6000 ? 2 : v.pop < 10000 ? 3 : 4,
       walls: v.b.walls || 0, farms: v.b.farms || 0, market: v.b.market || 0, church: v.b.church || 0, workshop: v.b.workshop || 0,
       smoke: v.unrest > 62, siege: v.siege ? { by: v.siege.by } : null,
+      burnt: v.villages?.filter((x) => x.burnt).map((x) => ({ id: x.id, ...x.burnt })) ?? [], // `by` is whose banners people saw, not who it was
     })),
     log: S.log.slice(-60),
   };
@@ -68,12 +69,13 @@ export function privateView(S, pid) {
     })),
     lands: lands(S, pid).map((v) => ({
       id: v.id, name: v.name, kind: v.kind, resource: v.resource, pop: v.pop, unrest: Math.round(v.unrest), garrison: v.garrison, b: v.b,
+      villages: v.villages?.length ?? 0, burnt: v.villages?.filter((x) => x.burnt).map((x) => x.name) ?? [],
       levy: levyRoom(S, v), siege: v.siege && { by: v.siege.by, due: v.siege.due, supplies: v.siege.supplies, order: v.siege.defOrder },
     })),
     armies: armiesOf(S, pid).map((a) => ({
       id: a.id, loc: a.loc, men: a.men, quality: Math.round(a.quality * 10) / 10, morale: Math.round(a.morale), status: a.lock ? 'battle' : a.status,
       due: a.status === 'march' ? a.due + (a.path.length - 1) * S.seasonMs : a.due,
-      target: a.target, eta: a.path.length, general: a.general, lead: a.lead, merc: a.merc, feint: a.feint,
+      target: a.target, eta: a.path.length, general: a.general, lead: a.lead, merc: a.merc, feint: a.feint, raid: a.raid,
     })),
     sieges: S.provinces.filter((v) => v.siege?.by === pid).map((v) => ({ id: v.id, name: v.name, due: v.siege.due, supplies: v.siege.supplies, order: v.siege.order, army: v.siege.army })),
     plots: S.plots.filter((x) => x.by === pid).map((x) => ({ id: x.id, type: x.type, target: x.target, npc: x.npc, frame: x.frame, due: x.due, left: x.left })),

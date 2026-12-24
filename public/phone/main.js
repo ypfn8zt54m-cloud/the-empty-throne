@@ -211,6 +211,7 @@ const CLICK = {
 
   decree: (d) => openDecree(d.v, d.id == null ? {} : d.v === 'march' ? { army: d.id } : { prov: d.id }),
   pan: (d, b) => pan(b, Number(d.v)),
+  raidTo: (d) => openDecree('raid', { target: d.v }),
   marchTo: (d) => openDecree('march', { target: d.v }),
   choose: (d, b) => choose(d.v, b, drawSheet),
   replace() { G.F.choosing = true; drawSheet(true); },

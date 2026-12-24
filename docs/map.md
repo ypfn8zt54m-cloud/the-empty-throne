@@ -54,6 +54,7 @@ Changing `growRealm` changes which land a seed gives. Saves are safe, because ea
 - What a lord builds, a revolt, a siege or a new owner shows by itself, as long as it is in `pub.provinces`.
 - Movement must follow only from the time and fixed seeds, so that any moment can be drawn by itself.
 - Mountains are small on purpose: never wider than a castle. Gabriel asked for that.
+- `gather` in `atlas.js` sets `ruin` on a burned village, from `burnt` in `publicView`: `at` is when, in played time, and `by` whose banners were seen. `paint.js` draws the ashes. `burning` in `life.js` adds a minute of fire and riders, then smoke for about a season.
 - Smoke keeps away from the names of towns (`at.nameBoxes`), and village names from windmills.
 
 ## Speed
