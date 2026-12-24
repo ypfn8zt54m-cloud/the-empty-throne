@@ -4,7 +4,7 @@ import { syncClock, timer, freezeClock } from '/clock.js';
 import { WarTable } from './scene.js';
 import { shieldSVG } from '/shared/emblems.js';
 import { SEASONS } from '/shared/world.js';
-import { TACTICS } from '/content/rules.js';
+import { TACTICS, SEASON_MINUTES } from '/content/rules.js';
 import { drum, horn, bell, wake } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -61,6 +61,7 @@ async function render() {
   news(state.pub);
 }
 
+$('pace').insertAdjacentHTML('beforeend', SEASON_MINUTES.choices.map((n) => `<label><input type="radio" name="pace" value="${n}" ${n === SEASON_MINUTES.usual ? 'checked' : ''}>${n} minute${n > 1 ? 's' : ''}</label>`).join(''));
 function lobby() {
   const s = state.seats;
   $('seats').innerHTML = s.map((x) => `<li>${shieldSVG(x.color, x.emblem, 34)}<span>${esc(x.name)} of House ${esc(x.house)}</span><em>${x.bot ? 'Computer' : x.online ? 'Ready' : 'Away'}</em>${state.host ? `<button data-out="${x.i}" aria-label="Remove House ${esc(x.house)}">Remove</button>` : ''}</li>`).join('') || '<li><em>Nobody yet</em></li>';
@@ -71,7 +72,7 @@ function lobby() {
 $('lobby').addEventListener('click', (e) => {
   wake();
   const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 'start') host('start'); else if (b.id === 'bot') host('addBot');
+  if (b.id === 'start') host('start', { minutes: Number(document.querySelector('[name=pace]:checked').value) }); else if (b.id === 'bot') host('addBot');
   else if (b.dataset.out) host('removeSeat', { seat: Number(b.dataset.out) }); else if (b.dataset.load) host('load', { id: b.dataset.load });
 });
 

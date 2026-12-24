@@ -1,14 +1,14 @@
 // All instants are integer milliseconds of played time. No wall clock in the engine.
 import { ri } from './core.js';
-import { THRONE_SEASONS } from '../content/rules.js';
+import { THRONE_SEASONS, SEASON_MINUTES } from '../content/rules.js';
 
-export const SEASON = 60_000;
 export const DECISION = 20_000;
 export const reaction = S => S.now + ri(S, 1500, 4500);
 
-export function startClock(S, paused = false) {
-  const now = S.turn * SEASON;
-  Object.assign(S, { v: 2, now, seasonMs: SEASON, nextSeason: now + SEASON,
+export function startClock(S, paused = false, minutes = SEASON_MINUTES.usual) {
+  const season = minutes * 60_000;
+  const now = S.turn * season;
+  Object.assign(S, { v: 2, now, seasonMs: season, nextSeason: now + season,
     phase: S.winner == null ? 'live' : 'over', paused, commands: [] });
   delete S.queue;
   delete S.at;
@@ -21,16 +21,16 @@ export function startClock(S, paused = false) {
   }
   for (const a of S.armies) if (travelling(a)) a.due = S.nextSeason;
   for (const v of S.provinces) if (v.siege) v.siege.due = S.nextSeason;
-  for (const x of S.plots) { x.due = now + x.left * SEASON; delete x.left; }
-  for (const t of S.truths) t.expires = (t.turn + 8) * SEASON;
+  for (const x of S.plots) { x.due = now + x.left * season; delete x.left; }
+  for (const t of S.truths) t.expires = (t.turn + 8) * season;
   for (const f of S.offers) {
-    f.expires = (f.turn + 3) * SEASON;
+    f.expires = (f.turn + 3) * season;
     if (S.players[f.to].bot) f.replyAt = reaction(S);
   }
   const T = S.throne;
   if (T.king != null) {
     T.reign = ++S.ids;
-    T.winAt = now + (THRONE_SEASONS - T.held) * SEASON;
+    T.winAt = now + (THRONE_SEASONS - T.held) * season;
   }
   for (const q of S.prompts) {
     delete q.blocking;

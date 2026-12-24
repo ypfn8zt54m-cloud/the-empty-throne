@@ -11,7 +11,7 @@ The king is dead and left no heir. Each of you rules a land, dealt at random. Ta
 3. Open http://localhost:4600 on the computer everyone can see.
 4. Scan the code with each phone. All phones must be on the same Wi-Fi as the computer.
 
-Missing players? Add computer lords in the lobby. No phone? Open `/play` in another browser.
+Pick how long a season lasts, then begin. Missing players? Add computer lords in the lobby. No phone? Open `/play` in another browser.
 
 The host runs the game locally. Use **localhost** for the big screen so the host controls work. On a phone use the address shown by the QR code, ending in `/play`. Enter a name and house, then tap **Sit down**. Each player needs a separate device or browser profile. Reopen the same link in the same browser to reclaim your seat.
 
@@ -23,8 +23,8 @@ The game saves in `saves/` after moves and timed events. Loaded games start paus
 
 ## How real time works
 
-- All lords play at once. A season lasts 60 seconds. Hold the capital for four full seasons after coronation to win.
-- Royal decrees and private words recharge independently, each 60 seconds after use.
+- All lords play at once. A season lasts 1, 2 or 3 minutes: the host chooses before the game starts. Hold the capital for four full seasons after coronation to win.
+- Royal decrees and private words recharge independently, each one season after use.
 - Battle plans and council votes have 20-second deadlines. If you miss one, the game uses the default shown on your phone.
 - Taxes, rations, soldiers' pay, trading and treaties are free, at any time.
 - Marching takes a season per territory. Nobody is told, but clues reach the target as you get closer.

@@ -5,6 +5,7 @@ Read this file first. It is meant to replace reading the whole codebase: find yo
 - Working on the 3D map? Also read `docs/map.md`.
 - Want to know what is missing or untested? Read `docs/status.md`.
 - Why the game is the way it is: `GAME_DESIGN.md`. Items marked "(proposed)" were never confirmed by Gabriel, the owner.
+- Working on the phone screen? `docs/phone-redesign.html` is the new look, a standalone demo not yet built into the game. `CLAUDE_HANDOFF.md` explains it, and how the real-time version came about. It is a snapshot: where it disagrees with this file, this file wins.
 
 ## What this is
 
@@ -32,9 +33,12 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 
 - `S` is the entire game state: plain JSON, saved as is to `saves/`. No classes, functions, Dates, Maps or Sets inside it.
 - The server owns the truth. Browsers only draw what they receive and send requests.
-- One turn is one season. Each lord acts in `S.order`, then `endTurn` fills `S.queue` and `advance` runs the `STEPS` in `engine/game.js`: economy, march, battles, siege, plots, people, events, council (winter only), season.
-- `advance` stops whenever a blocking prompt waits for an answer, and continues when it is answered.
-- Actions live in three tables in `engine/game.js`: `FREE` (any time), `WORD` (one per turn, about one person) and `DECREE` (one per turn, the big moves).
+- The game runs in real time. Nobody has a turn: all lords act at once. `S.now` is played time in milliseconds, and `S.turn` counts seasons.
+- The host picks how long a season lasts (`SEASON_MINUTES` in `content/rules.js`). It is saved as `S.seasonMs`. Always use that, never a fixed number.
+- Anything that takes time carries its own deadline, such as `due`, `expires` or `winAt`. `nextDueAt` in `engine/time.js` finds the next one, and `advanceTo` in `engine/game.js` handles them in order: answers, economy, marches, battles, sieges, plots, people, events, council, victory, bots. A new kind of deadline must be added to `nextDueAt`, and moved or cleared once handled, or the clock stops with an error.
+- The engine never reads the real clock. `server/index.js` calls `advanceTo`, and pauses when everybody has left.
+- Actions live in three tables in `engine/game.js`: `FREE` (any time), `WORD` (about one person) and `DECREE` (the big moves). Words and decrees recharge separately, each one season after use.
+- `engine/legacy.js` and every `S.v === 1` check exist only to finish old turn-based saves. Do not build on them.
 
 ## Files
 
@@ -44,15 +48,20 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `content/rules.js` | Prices, buildings, plots, tactics, ambitions | `TAX`, `BUILDINGS`, `PLOTS`, `TACTICS`, `AMBITIONS` |
 | `content/people.js` | Names, roles, traits, wants, hint texts | `ROLES`, `TRAITS`, `WANTS`, `HINTS` |
 | `engine/core.js` | Helpers used by all rules | `rand`, `chance`, `pick`, `tell`, `log`, `ask`, `feel`, `record`, `makeNpc` |
-| `engine/game.js` | Setup, actions, turn flow, economy | `createGame`, `act`, `advance`, `settle`, `STEPS`, `applyEffects` |
+| `engine/game.js` | Setup, actions, seasons, economy | `createGame`, `act`, `advanceTo`, `settle`, `STEPS`, `applyEffects` |
+| `engine/time.js` | Deadlines and the length of a season | `startClock`, `nextDueAt`, `DECISION` |
+| `engine/legacy.js` | Finishes old turn-based saves | `resumeLegacy` |
 | `engine/war.js` | Marching, battles, sieges, capture, crowning | `moveArmies`, `resolveBattle`, `runSieges`, `takeProvince`, `crown` |
 | `engine/plots.js` | Spies, poison, clues, investigations | `runPlots`, `spyReports`, `hint`, `investigate` |
 | `engine/ai.js` | Computer lords | `botTurn`, `botAnswer`, `botOffer` |
 | `engine/view.js` | Decides who may know what | `publicView`, `privateView` |
-| `server/index.js` | Web server, seats, saving | `HANDLERS`, `HOST`, `MOUNTS` |
+| `server/index.js` | Web server, clock, seats, saving | `HANDLERS`, `HOST`, `MOUNTS`, `tick` |
+| `server/lan.js` | Finds the Wi-Fi address for the join code | `lanAddress` |
 | `shared/world.js` | Map layout from a seed, used by server and browser | `makeWorld`, `findPath`, `REGIONS` |
 | `shared/emblems.js` | Shield emblems | `EMBLEMS`, `shieldSVG` |
 | `public/phone/main.js` | The whole phone interface | `PAGES` (tabs), `SHEETS` (pop-ups), `CLICK` (buttons) |
+| `public/clock.js` | Countdowns on both screens | `timer`, `syncClock` |
+| `public/connection.js` | Reconnecting, on both screens | `connectGame` |
 | `public/phone/portrait.js` | Draws faces as SVG | `portrait` |
 | `public/table/main.js` | Big screen: lobby, panels, news cards | `render`, `hud`, `news` |
 | `public/table/*.js` (others) | The 3D map | see `docs/map.md` |
@@ -70,7 +79,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 
 ## Where to change things
 
-**New random event.** Add an entry to `EVENTS` in `content/events.js`. Nothing else is needed. A new kind of effect goes in `applyEffects`, and a new condition goes in the `events` step, both in `engine/game.js`.
+**New random event.** Add an entry to `EVENTS` in `content/events.js`. Nothing else is needed. If a player does not answer in time the first option happens, so put a harmless one first, or name another in `fallback` in the `events` step. A new kind of effect goes in `applyEffects`, and a new condition goes in the `events` step, both in `engine/game.js`.
 
 **New law.** Add it to `LAWS`, then make it do something: search `S.law?.id` in `engine/` for examples. A law with no code does nothing.
 
@@ -84,7 +93,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 3. Teach computer lords to use it in `botTurn`, or they never will.
 4. Add a test for it, including a refused bad input.
 
-**New question to a player.** Call `ask(S, pid, {...})`. Handle the answer by `kind` in `settle`, and give computer lords an answer in `botAnswer`. Use `blocking: true` only if the season cannot continue without it.
+**New question to a player.** Call `ask(S, pid, {...})`. Handle the answer by `kind` in `settle`, and give computer lords an answer in `botAnswer`. Set `def` to what happens if they never answer: the first option by default. Every question has a deadline, and the game never waits for anyone.
 
 **New ambition.** Add it to `AMBITIONS`, and its check to `checkAmbitions` in `engine/game.js`.
 
@@ -95,6 +104,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 - `S.provinces[0]` is always the capital. Much of the code relies on it.
 - Some numbers are written twice, in the engine and again in `public/phone/main.js`: soldier costs, mercenary costs, feast and pardon costs, the bribe price, the 0.45 selling rate and the five house colours. Change both. The "4 seasons" text is also written out in both interfaces.
 - `B.` in `scene.js` is `build.js`. `U` is the set of values shared by the map shaders.
+- Timers belong in `timer()`, which updates by itself. Do not redraw a page or the map to move a clock.
 - The phone redraws the whole page on every update. Keep temporary form values in `F`, not in the page.
 - The house limit is five: colours, regions and the map layout all assume it.
 - `saves/` contains everybody's secrets. Never commit it, paste it or serve it.
@@ -108,45 +118,8 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 5. Keep the change to one idea. Do not reformat or tidy unrelated code.
 6. Open a pull request, as described in `CONTRIBUTING.md`. It needs approval from Gabriel and one other invited person, not counting its author. Never merge it yourself.
 
-## Context Engine (CCE)
+## Optional: Code Context Engine (CCE)
 
-This project uses Code Context Engine for intelligent code retrieval and
-cross-session memory.
+Some contributors use CCE to search the code with fewer tokens. Nobody has to. If you have its `context_search` tool, use it to explore. If not, search and read files as usual.
 
-### Searching the codebase
-
-**Use `context_search` instead of reading files directly** when exploring
-the codebase, answering questions about code, or understanding how things
-work. `context_search` returns the most relevant code chunks with
-confidence scores instead of whole files.
-
-When to use `context_search`:
-- Answering questions about the codebase ("how does X work?", "where is Y?")
-- Exploring structure or architecture
-- Finding related code, functions, or patterns
-
-Other tools:
-- `expand_chunk` for full source of a compressed result
-- `related_context` for what calls/imports a function
-- `session_recall` to recall past decisions
-
-### Cross-session memory
-
-Call `session_recall("topic phrase")` before answering non-trivial questions.
-Call `record_decision(decision="...", reason="...")` after making choices.
-Call `record_code_area(file_path="...", description="...")` after meaningful work.
-
-### Output style
-
-Respond in compressed style. Drop articles (a, an, the) in prose. Use
-sentence fragments over full sentences. Use short synonyms (fix not resolve,
-check not investigate). Pattern: [thing] [action] [reason]. [next step].
-No filler, hedging, pleasantries, trailing summaries, or restating what
-the user said. One sentence if one sentence is enough.
-
-When suggesting code changes, show only the changed lines with 3 lines of
-context. Never rewrite entire files. Multiple changes in one file: show each
-change separately. Never echo back unchanged code the user already has.
-
-Code blocks, file paths, commands, error messages: always written in full.
-Security warnings and destructive action confirmations: use full clarity.
+`cce init` writes its own instructions into this file and `CLAUDE.md`. Leave those out of your commits: they reach everybody's AI, including the ones without CCE.

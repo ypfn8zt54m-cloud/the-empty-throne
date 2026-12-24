@@ -57,5 +57,7 @@ export const AMBITIONS = [
 ];
 
 export const PRICES = { grain: 1.4, iron: 5, timber: 3.5, salt: 4, horses: 6 };
+// How long a season lasts in real minutes. The host picks one in the lobby.
+export const SEASON_MINUTES = { choices: [1, 2, 3], usual: 2 };
 export const THRONE_SEASONS = 4;
 export const MAX_LEVY = 0.14;

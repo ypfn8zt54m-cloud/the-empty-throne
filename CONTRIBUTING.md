@@ -11,7 +11,7 @@ Nothing goes into the game until Gabriel and one other friend approve it, so you
 
 Open it in the project folder and say what you want. It should read `AGENTS.md` by itself (Claude Code gets there through `CLAUDE.md`). If it seems lost, say: `Read AGENTS.md first.`
 
-Tools that index the code are welcome, but keep their settings and caches out of your pull request. Files that run commands by themselves, such as hooks and `.mcp.json`, need Gabriel's yes first.
+Tools that index the code, such as CCE, are welcome but optional. Keep their settings, caches and instructions out of your pull request. Instructions for your own AI go in `CLAUDE.local.md`, which git ignores. Files that run commands by themselves, such as hooks and `.mcp.json`, need Gabriel's yes first.
 
 ## The easiest start: a random event
 

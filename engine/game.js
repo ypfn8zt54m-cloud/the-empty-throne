@@ -2,7 +2,7 @@ import { startClock, nextDueAt, reaction, DECISION } from './time.js';
 import { endTurn, advance } from './legacy.js';
 // The game itself: setup, player actions and what happens each season.
 import { makeWorld, findPath, SEASONS, GOODS, REGIONS } from '../shared/world.js';
-import { TAX, RATIONS, PAY, BUILDINGS, PLOTS, AMBITIONS, PRICES, THRONE_SEASONS, MAX_LEVY } from '../content/rules.js';
+import { TAX, RATIONS, PAY, BUILDINGS, PLOTS, AMBITIONS, PRICES, THRONE_SEASONS, SEASON_MINUTES, MAX_LEVY } from '../content/rules.js';
 import { EVENTS, LAWS } from '../content/events.js';
 import { WANTS, TRAITS } from '../content/people.js';
 import {
@@ -16,9 +16,10 @@ import { botTurn, botAnswer, botOffer } from './ai.js';
 
 export const COLORS = ['#a8232b', '#2456a6', '#d19a1c', '#2f7a4a', '#6d3b8c'];
 
-export function createGame({ seed, players }) {
+export function createGame({ seed, players, minutes = SEASON_MINUTES.usual }) {
   const n = players.length;
   if (n < 2 || n > 5) throw new Error('The game needs 2 to 5 lords.');
+  if (!SEASON_MINUTES.choices.includes(minutes)) throw new Error('Pick how long a season lasts.');
   const w = makeWorld(seed, n);
   const S = {
     v: 2, seed, n, rng: seed ^ 0x2f6e2b1, ids: 0, turn: 0, season: 0, year: 1, phase: 'live',
@@ -63,7 +64,7 @@ export function createGame({ seed, players }) {
     tell(S, p.id, 'story', `The king is dead and left no heir. You hold ${S.provinces[p.home].name} in ${REGIONS[p.region].label}. ${REGIONS[p.region].strong}. ${REGIONS[p.region].weak}.`);
   }
   log(S, 'story', 'The king is dead, and the throne is empty.', { prov: 0 });
-  startClock(S);
+  startClock(S, false, minutes);
   return S;
 }
 

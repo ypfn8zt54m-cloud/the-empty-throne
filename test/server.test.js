@@ -135,7 +135,7 @@ async function until(predicate) {
 test('overlapping battles finish across a season with a lost phone and EPERM on autosave rename', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'throne-battle-'));
   const seats = [0, 1].map(i => ({ name: 'P' + i, house: 'House' + i, color: COLORS[i], emblem: i, token: 'seat' + i }));
-  const S = createGame({ seed: 43, players: seats });
+  const S = createGame({ seed: 43, players: seats, minutes: 1 });
   const sites = S.provinces.filter(v => v.kind === 'wild');
   for (const [i, a] of S.armies.entries()) {
     Object.assign(a, { status: 'march', path: [sites[i].id], target: sites[i].id, due: 39400 + i * 1200 });

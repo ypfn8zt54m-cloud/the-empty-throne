@@ -85,6 +85,21 @@ test('one decree and one private word per recharge', () => {
   assert.throws(() => act(S, pid, { type: 'investigate' }), /word is not ready/);
 });
 
+test('the host picks how long a season lasts', () => {
+  for (const minutes of [1, 2, 3]) {
+    const S = createGame({ seed: 5, players: lords(2), minutes });
+    act(S, 0, { type: 'feast' });
+    advanceTo(S, minutes * 60_000 - 1);
+    assert.equal(S.turn, 0);
+    assert.throws(() => act(S, 0, { type: 'feast' }), /decree is not ready/);
+    advanceTo(S, minutes * 60_000);
+    assert.equal(S.turn, 1);
+    assert.equal(privateView(S, 0).decree, false);
+  }
+  assert.equal(createGame({ seed: 5, players: lords(2) }).seasonMs, 120_000);
+  for (const minutes of [0, 0.01, 4, '2', null, NaN]) assert.throws(() => createGame({ seed: 5, players: lords(2), minutes }), /how long a season/);
+});
+
 test('unanswered prompts never stall the clock', () => {
   const S = createGame({ seed: 8, players: lords(3) });
   for (let i = 0; i < 400 && S.winner == null; i++) advanceTo(S, nextDueAt(S));

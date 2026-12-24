@@ -34,6 +34,7 @@ button.main{background:var(--wax);border-color:#d8494d}button.main:hover{backgro
 #seats li span{flex:1}#seats li em{color:var(--dim);font-size:16px;font-style:normal}
 #seats button{padding:8px 11px;font-size:15px}
 .row{display:flex;gap:12px;flex-wrap:wrap}
+#pace{border:0;padding:0;margin:0 0 18px;font-size:18px}#pace legend{color:var(--dim);margin-bottom:6px}#pace label{display:inline-flex;align-items:center;gap:8px;margin-right:22px;cursor:pointer}#pace input{width:20px;height:20px;accent-color:var(--wax)}
 #lobbyNote{color:var(--dim);margin-top:10px;min-height:1.4em}
 #saves h3{font-size:22px;margin:14px 0 6px}
 #saves button{display:block;width:100%;text-align:left;margin-bottom:6px;font-weight:400}
