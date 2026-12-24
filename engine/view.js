@@ -10,7 +10,7 @@ const word = (v, w) => w[Math.min(w.length - 1, Math.floor((v / 100.01) * w.leng
 export function publicView(S) {
   const battles = S.battles.filter(b => b.asked).map(b => ({ id: b.id, prov: b.prov, att: b.attPid, def: b.defPid, due: b.due }));
   return {
-    seed: S.seed, n: S.n, turn: S.turn, season: S.season, year: S.year, phase: S.phase, winner: S.winner,
+    seed: S.landSeed, n: S.n, turn: S.turn, season: S.season, year: S.year, phase: S.phase, winner: S.winner,
     legacy: S.v === 1, active: active(S) ?? undefined,
     now: S.now, nextSeason: S.nextSeason, seasonMs: S.seasonMs, paused: S.paused, pauseReason: S.pauseReason,
     law: S.law && { title: S.law.title, text: S.law.text },

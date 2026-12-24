@@ -81,6 +81,10 @@ document.addEventListener('pointercancel', lift);
 function draw() {
   const S = G.S;
   if (!S) { $('app').innerHTML = '<div class="cover"><h1>The Empty Throne</h1><p>Finding the table</p></div>'; return; }
+  if (S.drawing && !S.started) {
+    $('app').innerHTML = '<div class="cover"><h1>The Empty Throne</h1><p>Preparing the map…</p></div>';
+    return;
+  }
   if (S.seat == null) return drawJoin();
   if (!S.started) {
     const s = S.seats[S.seat];

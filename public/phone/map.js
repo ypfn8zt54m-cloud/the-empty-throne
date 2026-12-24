@@ -1,27 +1,24 @@
 // A small ink map of the realm. It shows only what everybody can see on the big screen.
-import { makeWorld, makeNoise, findPath } from '/shared/world.js';
+import { makeNoise, findPath } from '/shared/world.js';
 import { shieldSVG } from '/shared/emblems.js';
 import { icon, GOOD_ICON } from './art.js';
-import { me, pub, player, prov, esc } from './common.js';
+import { G, me, pub, player, prov, esc } from './common.js';
 
-const SIZE = 320, SPAN = 172; // drawing units across, and how much of the world they cover
+const SIZE = 320, SPAN = 184; // drawing units across, and how much of the world they cover
 const RES = 640; // pixels across, enough for a sharp phone screen
 const at = (w) => (w / SPAN + 0.5) * SIZE;
 let land = null, picture = { key: '', url: '' };
 
 // Which territory each pixel belongs to. Slow, so it is done once per game.
 function survey() {
-  const { seed, n } = pub(), key = seed + ':' + n;
+  const { generation: key, world } = G.S;
   if (land?.key === key) return land;
-  const world = makeWorld(seed, n), nz = makeNoise(seed ^ 0x77), ids = new Int8Array(RES * RES);
+  const nz = makeNoise(world.seed ^ 0x77), ids = new Int8Array(RES * RES);
   for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) {
     const x = (i / RES - 0.5) * SPAN, z = (j / RES - 0.5) * SPAN;
-    const far = Math.hypot(x, z);
-    if (far > 88) { ids[j * RES + i] = -1; continue; }
-    const shore = 79 + nz(x * 0.05, z * 0.05) * 6 + nz(x * 0.2, z * 0.2) * 2;
-    ids[j * RES + i] = far < shore ? world.locate(x, z).id : -1;
+    ids[j * RES + i] = world.coast(x, z) > 0 ? world.locate(x, z).id : -1;
   }
-  return (land = { key, ids, places: world.provinces, nz });
+  return (land = { key, ids, places: world.provinces, roads: world.roads, nz });
 }
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -49,10 +46,14 @@ function paint(chosen) {
 
 // `key` is the field a tap fills in. `from` and `to` draw the road between two territories.
 export function map(key, { from = null, to = null } = {}) {
-  const { places } = survey(), P = pub().provinces, m = me();
+  const { places, roads } = survey(), P = pub().provinces, m = me();
   const spot = (id) => [at(places[id].x), at(places[id].z)];
   const path = from != null && to != null ? findPath(P, from, to) : null;
-  const road = path && [from, ...path].map((id) => spot(id).map((v) => v.toFixed(1)).join()).join(' ');
+  const road = path && path.flatMap((b, i) => {
+    const a = i ? path[i - 1] : from;
+    const route = roads.find((r) => (r.a === a && r.b === b) || (r.a === b && r.b === a));
+    return route.a === a ? route.points : [...route.points].reverse();
+  }).map(([x, z]) => [at(x), at(z)].map((v) => v.toFixed(1)).join()).join(' ');
   const camps = [...new Set(m.armies.filter((a) => a.status !== 'march').map((a) => a.loc))];
   const marks = P.map((v) => {
     const [x, y] = spot(v.id), lord = pub().players.find((p) => p.home === v.id);

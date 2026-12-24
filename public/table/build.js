@@ -244,6 +244,24 @@ export function sails() {
   return k.mesh();
 }
 
+// All crossings share a mesh. Tilt the deck between the two banks.
+export function bridges(crossings) {
+  const k = new Kit();
+  for (const { x, z, angle, length, y0, y1 } of crossings) {
+    const span = Math.hypot(length, y1 - y0), rz = Math.atan2(y1 - y0, length);
+    k.at(x, (y0 + y1) / 2, z, -angle, () => {
+      k.box(span + 0.18, 0.13, 0.84, 0, 0, 0, C.timber, { rz });
+      for (const side of [-0.37, 0.37]) {
+        k.box(span, 0.06, 0.06, 0, 0.34, side, C.timber, { rz });
+        for (const t of [-0.45, 0, 0.45]) {
+          k.box(0.08, 0.95, 0.08, t * length, t * (y1 - y0) - 0.56, side, C.timber);
+        }
+      }
+    });
+  }
+  return k.mesh();
+}
+
 export function ship(color) {
   const k = new Kit();
   k.add(new THREE.SphereGeometry(0.5, 12, 6, 0, 6.283, Math.PI / 2, Math.PI / 2), 0, 0.17, 0, C.timber, { s: [1.35, 0.62, 0.46] });

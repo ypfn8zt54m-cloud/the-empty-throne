@@ -5,32 +5,35 @@ No model files and no images: everything is generated from a seed and drawn with
 ## From seed to screen
 
 ```
-S.seed, S.n
-  -> makeWorld(seed, n)    shared/world.js           towns, regions, names, neighbours   (server and browser)
-  -> growLand(world)       public/table/land.js      heights, rivers, roads, forests     (browser only)
-  -> WarTable.build(pub)   public/table/scene.js     turns that into meshes, once per game
+S.landSeed, S.n
+  -> drawLand(seed, n)     server/land.js            worker runs makeWorld and packLand
+  -> createGame(..., land) engine/game.js            uses the generated province graph
+  -> /land.json            server/index.js           active public map only
+  -> unpackLand(data)      shared/land.js            restores terrain samplers on both screens
+  -> growLand(world)       public/table/land.js      detailed relief, channel carving, textures and trees
+  -> WarTable.build        public/table/scene.js     turns that into meshes, once per game
   -> WarTable.sync(pub)    public/table/scene.js     castles, flags, sieges, seasons, on every update
 ```
 
-The server never sends terrain. It sends the seed, and the browser grows the same land from it.
+`public/connection.js` fetches one map per game generation and attaches the restored world to the latest state. Reconnects reuse the map. The phone uses the same coastline, ownership grid and roads as the table. The simulation has an independent private seed. Only the map seed appears in `pub.seed`.
 
 | File in `public/table/` | Job |
 |---|---|
-| `land.js` | `growLand`: all terrain data. No three.js in it |
+| `land.js` | `growLand`: 3D heightmap, masks and bridge placement |
 | `materials.js` | Shaders for land, sea, trees, stone, flags, wood. Shared values in `U` |
-| `build.js` | Castles, villages, ships, camps, soldiers, trees, flags |
+| `build.js` | Castles, villages, bridges, ships, camps, soldiers, trees, flags |
 | `scene.js` | `WarTable`: camera, light, effects, battles, `build`, `sync`, `look`, `pick` |
 
 ## Coordinates
 
 - The board runs from -100 to 100 in `x` and `z` (`HALF` in `land.js`). `y` is up and the sea is at 0.
-- Grids are `RES` x `RES` (512), row by row: index `j * RES + i`, where `i` follows `x` and `j` follows `z`.
+- The shared geography grid is 201 x 201 with one world unit between samples. The 3D texture grids are `RES` x `RES` (512), row by row: index `j * RES + i`, where `i` follows `x` and `j` follows `z`.
 
 ## What the two steps must return
 
-`makeWorld(seed, n)` returns `{ seed, n, provinces, regions, locate }`.
+`makeWorld(seed, n)` returns `{ seed, n, shape, provinces, regions, locate, coast, elevation, isLake, roads, rivers }`.
 
-- Each province: `id`, `name`, `kind` (`capital`, `home` or `wild`), `biome`, `resource`, `x`, `z`, `adj` (ids of neighbours), plus `homeOf` for homes and `inner` for some wild land.
+- Each province: `id`, `name`, `kind` (`capital`, `home` or `wild`), `biome`, `resource`, `x`, `z`, `adj` (ids of neighbours), plus `homeOf` for homes.
 - `id` equals the position in the array. Id 0 is the capital. There are exactly `n` homes, with `homeOf` from 0 to `n - 1`.
 - `locate(x, z)` returns `{ id, edge }`: which province a point is in, and its distance to the border.
 - At most 20 provinces: that is the size of `uOwner` in `materials.js`.
@@ -44,22 +47,23 @@ The server never sends terrain. It sends the seed, and the browser grows the sam
 - `trees`: a list of `{ x, y, z, conifer, s, r, c }`.
 - `sample(name, x, z)`: reads `river`, `road`, `forest` or `farm`.
 
-## Making the map from real data
+## How terrain determines the game
 
-The easiest route is to **replace only the heights** and keep the rest.
+1. `shared/geography.js` builds one of six seeded shapes (long, horseshoe, twins, star, bitten, innersea). It separates the mainland, lakes and islands, then grows ranges and hills. Positive `coast(x, z)` means dry ground. Keep the shipping lane at radius 91 to 94 open.
+2. `shared/realm.js` scatters sites on the connected interior and reserves room for foundations. The biggest sites can become capitals. There are 11, 13, 15 or 18 provinces for two through five players.
+3. `shared/paths.js` floods inland from lake and sea shores. Rainfall increases with elevation. The resulting rivers are lines of [x, z, flow] points. Territories grow from the sites by travel cost, with penalties for slopes, high ground and river crossings.
+4. The survey counts shared dry borders. Four or more grid edges make a connection. The cheapest crossing joins two paths back to the towns. Beach and island ownership is filled afterwards and creates no marching links.
+5. The generator looks for nonadjacent homes two marches from the capital. It scores access to nearby provinces, assigns regions and resources, and remaps all IDs together. If no candidate passes every balance preference, it uses the best eligible candidate. A failed placement retries with another variation of the same shape.
+6. Each road is { a, b, points } with [x, z] pairs ordered from province a to b. The phone follows these points in either direction for march previews. The table cuts channels downhill in order of flow, paints roads, and builds a timber bridge at each crossing. Castle gates face a local road.
 
-1. In `growLand`, the first big loop sets `H[k]` for every cell. Read your height data there in place of the noise. Resample it to 512 x 512 and scale it: today, land by the shore is around 0.2 to 2, towns sit at 2.1 to 3.6, and trees stop at 9.5.
-2. Keep the flattening around towns (the lines using `near`, `flat` and `ph`), and keep towns above the sea. Castles, battles and roads need it.
-3. Rivers, roads, shading and trees are worked out from `H` afterwards, so they follow by themselves.
+Use `makeWorld(seed, n, shape)` to exercise a specific template in tests. Only the table adds fine surface noise. Changes to shared generation require a server restart and fresh browser pages. Check both `npm test` and `npm run balance` after layout changes.
 
-**Moving towns or borders too** means changing `makeWorld` and `locate`. The rules use the same function for neighbours and marching distances, so this changes gameplay. Run the tests and `npm run balance`.
+## Saving and loading
 
-Things to know first:
-
-- `makeWorld` is synchronous and runs in both Node and the browser. Data for it has to work in both, for example a JavaScript module in `shared/`. Data needed only by `growLand` can be fetched, because `growLand` is async.
-- The web server only sends the file types in `TYPES` and the folders in `MOUNTS`, both in `server/index.js`. PNG and JSON already work.
-- A save stores the seed and the provinces, not the terrain. Changing `makeWorld` makes the map disagree with old saves. If you do, store which generator a game uses in `S`, and keep the old one for old saves.
-- Only use data whose licence allows it to be published here, and note the source.
+- The server writes the public terrain once to `saves/<id>.land.json`. It preserves the Float32 coast and height grids, mainland and lake masks, province IDs, towns, river flows and roads. The renderer rebuilds meshes, vegetation and materials from this data.
+- The private `saves/<id>.json` holds the seats, game state and SHA-256 digest of the terrain file. Save format 3 is independent of engine rules version 2. Previous save formats are hidden and rejected.
+- Each write uses a temporary file and a rename. The server writes the map before the first checkpoint. If either write fails, autosave retries and the host cannot leave until it succeeds.
+- Loading checks the map digest and province graph before switching games. A missing or damaged map can be recreated only if the generated bytes have the original digest. Back up both files together, especially before changing generation. Restored games start paused.
 
 ## Speed
 

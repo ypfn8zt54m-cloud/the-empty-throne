@@ -197,7 +197,9 @@ test('the forecast on the phone matches what happens', () => {
 test('computer lords warn a friend before they break an oath', () => {
   const cold = Object.values(COLD).flat().map((t) => t.split('{who}')[1]);
   let broken = 0;
-  for (let seed = 1; seed <= 40; seed++) {
+  // Terrain affects how often allies meet. Always play the original 40 games,
+  // then sample more if necessary to observe at least four betrayals.
+  for (let seed = 1; seed <= 120 && (seed <= 40 || broken < 4); seed++) {
     const S = createGame({ seed: seed * 613, players: lords(5, true) });
     let last = 0;
     while (S.winner == null && S.turn < 60) {

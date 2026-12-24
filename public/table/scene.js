@@ -7,7 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeWorld, mulberry } from '/shared/world.js';
+import { mulberry } from '/shared/world.js';
 import { growLand, HALF } from './land.js';
 import { U, landMaterial, seaMaterial, treeMaterial, woodMaterial } from './materials.js';
 import * as B from './build.js';
@@ -144,9 +144,9 @@ export class WarTable {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  async build(pub, progress) {
+  async build(pub, world, progress) {
     if (this.world) this.clear();
-    this.world = makeWorld(pub.seed, pub.n);
+    this.world = world;
     const land = (this.land = await growLand(this.world, progress));
     progress(0.94, 'Planting the forests'); await new Promise((r) => setTimeout(r));
     this.board = new THREE.Group(); this.scene.add(this.board);
@@ -159,6 +159,7 @@ export class WarTable {
     }
     const ground = new THREE.Mesh(geo, landMaterial(land)); ground.castShadow = ground.receiveShadow = true;
     this.board.add(ground); this.ground = ground;
+    if (land.bridges.length) this.board.add(B.bridges(land.bridges));
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(2 * HALF, 2 * HALF).rotateX(-Math.PI / 2), seaMaterial(land));
     sea.receiveShadow = true; this.board.add(sea);
 
@@ -180,6 +181,8 @@ export class WarTable {
       vertexShader: 'varying vec2 vUv; varying float vF; void main(){ vUv=uv; vec4 p=modelViewMatrix*vec4(position,1.); vF=abs(dot(normalize(normalMatrix*normal+vec3(1e-5)),normalize(-p.xyz))); gl_Position=projectionMatrix*p; }',
       fragmentShader: 'varying vec2 vUv; varying float vF; uniform float uTime,uK; void main(){ float a=pow(clamp(vF,0.,1.),2.2)*(1.-vUv.y)*.32*uK*(.85+.15*sin(uTime*.8+vUv.x*25.13)); a=clamp(a,0.,.5); gl_FragColor=vec4(vec3(1.,.72,.34)*a,1.); }',
     }));
+    const capital = this.world.provinces[0];
+    this.beam.position.set(capital.x, 0, capital.z);
     this.board.add(this.beam);
     this.ready = true;
     progress(1, 'Ready');
@@ -246,7 +249,15 @@ export class WarTable {
     this.smoke.geometry.dispose(); this.smoke.geometry = g;
   }
 
-  gateOf(v) { return v.kind === 'capital' ? 0.9 : Math.atan2(-v.z, -v.x); }
+  // Face the road to the capital when available, otherwise the first local road.
+  gateOf(v) {
+    const next = v.adj[0];
+    const { a, points } = this.world.roads.find((r) =>
+      (r.a === v.id && r.b === next) || (r.b === v.id && r.a === next));
+    const step = Math.round(this.land.pad(v));
+    const [x, z] = points.at(a === v.id ? step : -1 - step);
+    return Math.atan2(z - v.z, x - v.x);
+  }
 
   // Brings the board in line with the public state.
   sync(pub) {

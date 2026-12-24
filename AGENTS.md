@@ -59,7 +59,8 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `engine/view.js` | Decides who may know what | `publicView`, `privateView` |
 | `server/index.js` | Web server, clock, seats, saving | `HANDLERS`, `HOST`, `MOUNTS`, `tick` |
 | `server/lan.js` | Finds the Wi-Fi address for the join code | `lanAddress` |
-| `shared/world.js` | Map layout from a seed, used by server and browser | `makeWorld`, `findPath`, `REGIONS` |
+| `server/land.js`, `shared/land.js` | Generate the map in a worker and restore its public data on both screens | `drawLand`, `restoreLand`, `packLand`, `unpackLand` |
+| `shared/world.js`, `shared/realm.js`, `shared/geography.js`, `shared/paths.js` | Terrain, settlements, provinces, rivers and roads | `makeWorld`, `findPath`, `REGIONS` |
 | `shared/emblems.js` | Shield emblems | `EMBLEMS`, `shieldSVG` |
 | `public/phone/main.js` | Phone: connection, drawing, joining, taps | `draw`, `openSheet`, `openDecree`, `CLICK` (buttons) |
 | `public/phone/pages.js` | Phone: the five tabs, warnings and first tips | `PAGES`, `TIPS`, `warnings`, `promptCard` |

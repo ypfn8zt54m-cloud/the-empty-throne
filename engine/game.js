@@ -18,13 +18,14 @@ import { botOffer } from './envoy.js';
 
 export const COLORS = ['#a8232b', '#2456a6', '#d19a1c', '#2f7a4a', '#6d3b8c'];
 
-export function createGame({ seed, players, minutes = SEASON_MINUTES.usual }) {
+export function createGame({ seed, players, minutes = SEASON_MINUTES.usual, land }) {
   const n = players.length;
   if (n < 2 || n > 5) throw new Error('The game needs 2 to 5 lords.');
   if (!SEASON_MINUTES.choices.includes(minutes)) throw new Error('Pick how long a season lasts.');
-  const w = makeWorld(seed, n);
+  const w = land ?? makeWorld(seed, n);
+  if (w.n !== n) throw new Error('This map was made for a different number of lords.');
   const S = {
-    v: 2, seed, n, rng: seed ^ 0x2f6e2b1, ids: 0, turn: 0, season: 0, year: 1, phase: 'live',
+    v: 2, seed, landSeed: w.seed, n, rng: seed ^ 0x2f6e2b1, ids: 0, turn: 0, season: 0, year: 1, phase: 'live',
     battles: [], prompts: [], offers: [], pacts: [], plots: [], truths: [],
     log: [], npcs: {}, armies: [], law: null, throne: { king: null, since: null, held: 0, defy: [], traitor: null, tribute: 1 },
     winner: null, players: [], provinces: [],

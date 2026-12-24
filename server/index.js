@@ -9,7 +9,8 @@ import { WebSocketServer } from 'ws';
 import QRCode from 'qrcode';
 import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
 import { nextDueAt } from '../engine/time.js';
-import { resumeLegacy, force } from '../engine/legacy.js';
+import { SEASON_MINUTES } from '../content/rules.js';
+import { drawLand, landHash, restoreLand } from './land.js';
 import { publicView, privateView } from '../engine/view.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +36,14 @@ const server = http.createServer((req, res) => {
     res.end('The Empty Throne is reachable. Open /play to join.');
     return;
   }
+  // Only the current public geography is served. The save directory stays private.
+  if (url === '/land.json') {
+    const requested = new URL(req.url, 'http://x').searchParams.get('generation');
+    if (!room.land || (requested && requested !== generation)) { res.writeHead(404).end('Not found'); return; }
+    res.writeHead(200, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(room.land.text);
+    return;
+  }
   if (url === '/play' || url === '/play/') console.log('Player page requested.');
   if (url === '/') url = '/table/index.html';
   if (url === '/play' || url === '/play/') url = '/phone/index.html';
@@ -49,8 +58,19 @@ const server = http.createServer((req, res) => {
 });
 
 // ------------------------------------------------------------ room
-let room = freshRoom();
-function freshRoom() { return { id: null, state: null, seats: [], startedAt: null }; }
+let room = freshRoom(), drawing = false;
+function freshRoom() { return { id: null, state: null, seats: [], land: null }; }
+function settled() { if (drawing) throw new Error('The map is being prepared. Please wait.'); }
+const landFile = (id) => path.join(SAVES, id + '.land.json');
+// Save format is separate from the engine's real-time rules version.
+const FORMAT = 3;
+function supported(s, id) {
+  return s?.format === FORMAT && s.id === id && s.state?.v === 2 && Number.isInteger(s.state.landSeed)
+    && s.state.n >= 2 && s.state.n <= 5 && Array.isArray(s.seats) && s.seats.length === s.state.n
+    && Array.isArray(s.state.players) && s.state.players.length === s.state.n
+    && Array.isArray(s.state.provinces) && Array.isArray(s.state.commands)
+    && /^[a-f0-9]{64}$/.test(s.landHash);
+}
 // seat: { token, name, house, color, emblem, bot, open }
 
 const sockets = new Set();
@@ -62,20 +82,31 @@ function listSaves() {
   return fs.readdirSync(SAVES).filter((f) => /^[a-z0-9-]+\.json$/.test(f)).map((f) => {
     try {
       const s = JSON.parse(fs.readFileSync(path.join(SAVES, f), 'utf8'));
+      if (!supported(s, f.slice(0, -5))) return null;
       return { id: s.id, savedAt: s.savedAt, year: s.state.year, season: s.state.season, over: s.state.winner != null, houses: s.seats.map((x) => x.house) };
     } catch { return null; }
   }).filter(Boolean).sort((a, b) => b.savedAt - a.savedAt).slice(0, 12);
 }
 // OneDrive and backup tools can briefly lock the destination on Windows.
 let retrySave, saveFailed = false;
+function writeAtomic(file, text) {
+  fs.writeFileSync(file + '.tmp', text);
+  fs.renameSync(file + '.tmp', file);
+}
 function save() {
   clearTimeout(retrySave);
   if (!room.state) return true;
   const file = path.join(SAVES, room.id + '.json');
   const previous = saveFailed;
   try {
-    fs.writeFileSync(file + '.tmp', JSON.stringify({ id: room.id, savedAt: Date.now(), seats: room.seats, state: room.state }));
-    fs.renameSync(file + '.tmp', file);
+    // Publish the immutable map first. A failed write retries through the same
+    // warning and leave guard as a failed state checkpoint.
+    if (!room.land.stored) {
+      writeAtomic(landFile(room.id), room.land.text);
+      room.land.stored = true;
+    }
+    writeAtomic(file, JSON.stringify({ format: FORMAT, id: room.id, savedAt: Date.now(),
+      landHash: room.land.hash, seats: room.seats, state: room.state }));
     saveFailed = false;
   } catch (err) {
     if (!saveFailed) console.error('Autosave unavailable, retrying:', err.code ?? err.name);
@@ -192,7 +223,7 @@ function tick() {
 }
 
 function push(ws, forceUpdate = false) {
-  const base = { t: 'state', generation, seats: seatInfo(), started: !!room.state, pub: room.state && publicView(room.state) };
+  const base = { t: 'state', generation, drawing, seats: seatInfo(), started: !!room.state, pub: room.state && publicView(room.state) };
   const msg = ws.role === 'table'
     ? { ...base, saves: room.state ? undefined : listSaves(), host: ws.local, saveFailed }
     : { ...base, seat: ws.seat ?? null, me: room.state && ws.seat != null ? privateView(room.state, ws.seat) : null };
@@ -224,6 +255,7 @@ const HANDLERS = {
   },
   // Phone picks a name and house, or takes a seat the host has opened.
   join(ws, m) {
+    settled();
     if (ws.seat != null) throw new Error('You already have a seat.');
     const token = crypto.randomUUID();
     if (room.state) {
@@ -247,6 +279,7 @@ const HANDLERS = {
     broadcast();
   },
   leave(ws) {
+    settled();
     if (room.state || ws.seat == null) return;
     const gone = ws.seat;
     room.seats.splice(gone, 1);
@@ -271,13 +304,19 @@ const HANDLERS = {
     broadcast();
     schedule();
   },
-  host(ws, m) {
+  async host(ws, m) {
     if (ws.role !== 'table' || !ws.local) throw new Error('Only the main computer can do that.');
     const f = Object.hasOwn(HOST, m.what) ? HOST[m.what] : null;
     if (!f) throw new Error('Unknown command.');
-    if (room.state && m.generation !== generation) throw new Error('This game has changed.');
-    f(m);
-    broadcast();
+    if ((room.state || m.generation != null) && m.generation !== generation) throw new Error('This game has changed.');
+    settled();
+    const preparing = m.what === 'start' || m.what === 'load';
+    if (preparing) { drawing = true; broadcast(); }
+    try { await f(m); }
+    finally {
+      if (preparing) drawing = false;
+      broadcast();
+    }
   },
 };
 
@@ -295,11 +334,15 @@ const HOST = {
     room.seats.splice(seat, 1);
     for (const w of sockets) if (w.seat === seat) w.seat = null; else if (w.seat > seat) w.seat--;
   },
-  start({ minutes }) {
+  async start({ minutes = SEASON_MINUTES.usual }) {
     if (room.state) return;
     if (room.seats.length < 2) throw new Error('You need at least two lords. Add a computer lord to play alone.');
     if (room.seats.every((s) => s.bot)) throw new Error('At least one person has to join.');
-    room.state = createGame({ seed: crypto.randomInt(1, 2 ** 31 - 1), players: room.seats, minutes });
+    if (!SEASON_MINUTES.choices.includes(minutes)) throw new Error('Pick how long a season lasts.');
+    const text = await drawLand(crypto.randomInt(1, 2 ** 31 - 1), room.seats.length);
+    // The map is public. Give private game rolls their own independent seed.
+    room.state = createGame({ seed: crypto.randomInt(1, 2 ** 31 - 1), players: room.seats, minutes, land: JSON.parse(text) });
+    room.land = { text, hash: landHash(text), stored: false };
     room.id = new Date().toISOString().slice(0, 10) + '-' + crypto.randomBytes(3).toString('hex');
     generation = crypto.randomUUID();
     room.seen = new Set();
@@ -307,20 +350,22 @@ const HOST = {
     resetClock();
     save();
   },
-  load({ id }) {
+  async load({ id }) {
     if (!/^[a-z0-9-]+$/.test(String(id))) throw new Error('No such save.');
     saveBeforeLeaving();
-    const s = JSON.parse(fs.readFileSync(path.join(SAVES, id + '.json'), 'utf8'));
-    if (![1, 2].includes(s.state?.v) || s.id !== id) throw new Error('Unsupported save format.');
-    const legacy = s.state.v === 1;
-    if (legacy) resumeLegacy(s.state);
-    if (s.state.v === 2) { s.state.paused = true; s.state.pauseReason = 'Save loaded'; }
+    let s;
+    try { s = JSON.parse(fs.readFileSync(path.join(SAVES, id + '.json'), 'utf8')); }
+    catch { throw new Error('Could not read that save.'); }
+    if (!supported(s, id)) throw new Error('Unsupported save format.');
+    const land = await restoreLand(landFile(id), s);
+    // Map recovery can take long enough for a live campaign to advance.
+    if (room.state && room.id !== id) saveBeforeLeaving();
+    s.state.paused = true; s.state.pauseReason = 'Save loaded';
     for (const i of refreshing.keys()) clearRefresh(i);
-    room = { id: legacy ? id + '-' + crypto.randomBytes(3).toString('hex') : id,
-      state: s.state, seats: s.seats, seen: new Set() };
+    room = { id, state: s.state, seats: s.seats, land, seen: new Set(s.state.commands.map(c => c.id)) };
     generation = crypto.randomUUID();
     resetClock();
-    if (legacy) save();
+    if (!land.stored) save();
     for (const w of sockets) { w.seat = null; send(w, { t: 'rejoin' }); }
   },
   openSeat({ seat }) {
@@ -341,7 +386,6 @@ const HOST = {
     resetClock();
     save();
   },
-  force() { if (room.state?.v === 1) { force(room.state); save(); } },
   save() { save(); },
   quit() { saveBeforeLeaving(); for (const i of refreshing.keys()) clearRefresh(i); room = freshRoom(); generation = crypto.randomUUID(); resetClock(); for (const w of sockets) w.seat = null; },
 };

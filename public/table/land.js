@@ -1,7 +1,8 @@
 // Grows the land from the seed: heights, rivers, roads, forests and fields.
-import { makeNoise, mulberry } from '/shared/world.js';
+import { BOARD, makeNoise, mulberry } from '../../shared/world.js';
+import { pad } from '../../shared/geography.js';
 
-export const HALF = 100;
+export const HALF = BOARD;
 export const RES = 512;
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -16,25 +17,6 @@ const BIOMES = {
   marches: { r: 2.6, h: 2.3, f: 0.1, a: 0.3, d: 1.0 },
 };
 
-class Heap {
-  constructor() { this.k = []; this.v = []; }
-  push(k, v) {
-    let i = this.k.length; this.k.push(k); this.v.push(v);
-    while (i) { const p = (i - 1) >> 1; if (this.k[p] <= k) break; this.k[i] = this.k[p]; this.v[i] = this.v[p]; i = p; }
-    this.k[i] = k; this.v[i] = v;
-  }
-  pop() {
-    const top = this.v[0], k = this.k.pop(), v = this.v.pop(), n = this.k.length;
-    if (n) {
-      let i = 0;
-      for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && this.k[c + 1] < this.k[c]) c++; if (this.k[c] >= k) break; this.k[i] = this.k[c]; this.v[i] = this.v[c]; i = c; }
-      this.k[i] = k; this.v[i] = v;
-    }
-    return top;
-  }
-  get size() { return this.k.length; }
-}
-
 const tick = () => new Promise((r) => setTimeout(r));
 
 export async function growLand(world, progress = () => {}) {
@@ -42,31 +24,29 @@ export async function growLand(world, progress = () => {}) {
   const P = world.provinces;
   const H = new Float32Array(R * R);
   const forest = new Float32Array(R * R), farm = new Float32Array(R * R), dry = new Float32Array(R * R);
-  const id = new Uint8Array(R * R), edge = new Float32Array(R * R);
+  const edge = new Float32Array(R * R);
   const at = (i) => (i / (R - 1) - 0.5) * 2 * HALF;
-  const pad = (p) => (p.kind === 'capital' ? 9.5 : p.kind === 'home' ? 7.5 : 4.6);
+  progress(0.02, 'Tracing the coastline'); await tick();
+  const clearance = new Float32Array(R * R);
 
   for (let j = 0; j < R; j++) {
     if (j % 32 === 0) { progress(0.05 + 0.45 * (j / R), 'Raising the mountains'); await tick(); }
     for (let i = 0; i < R; i++) {
       const x = at(i), z = at(j), k = j * R + i;
-      const loc = world.locate(x, z);
-      id[k] = loc.id; edge[k] = loc.edge;
-      let W = 0, r = 0, h = 0, f = 0, a = 0, d = 0, wc = 0, near = 1e9, site = null;
+      const shore = world.coast(x, z);
+      if (shore <= 0) { H[k] = -0.08 - 6.42 * smooth(0, 14, -shore); continue; }
+      edge[k] = world.locate(x, z).edge;
+      let W = 0, r = 0, h = 0, f = 0, a = 0, d = 0, near = 1e9, site = null;
       for (const p of P) {
         const q = Math.hypot(p.x - x, p.z - z);
         if (q - pad(p) < near) { near = q - pad(p); site = p; }
         const w = 1 / (1 + (q / 9) ** 4), b = BIOMES[p.biome];
         W += w; r += w * b.r; h += w * b.h; f += w * b.f; a += w * b.a; d += w * b.d;
-        if (p.biome === 'coast') wc += w;
       }
-      r /= W; h /= W; f /= W; a /= W; d /= W; wc /= W;
-      const rad = Math.hypot(x, z);
-      const shore = 82 - wc * 5 + n1(x * 0.021 + 5, z * 0.021) * 17 + n1(x * 0.055, z * 0.055) * 8 + n1(x * 0.12, z * 0.12) * 3.4 + n2(x * 0.3, z * 0.3) * 1.1;
-      let e = (Math.min(shore, 95) - rad) / 9;
-      e = Math.max(e, 1.2 - Math.max(0, near) * 0.35); // towns never drown
-      let y = e > 0 ? 0.15 + 1.5 * smooth(0, 1, e) : -6.5 * smooth(0, 1.6, -e);
-      const inland = smooth(0.1, 1.7, e);
+      r /= W; h /= W; f /= W; a /= W; d /= W;
+      clearance[k] = near;
+      const e = world.elevation(x, z);
+      const inland = smooth(0, 5, shore);
       // Ridged noise gives sharp crests and long spurs.
       const wx = x + n2(x * 0.03, z * 0.03) * 9, wz = z + n2(x * 0.03 + 50, z * 0.03) * 9;
       let ridge = 0, amp = 0.55, fr = 0.036, prev = 1;
@@ -78,7 +58,11 @@ export async function growLand(world, progress = () => {}) {
       const mask = smooth(0.32, 0.95, ridge);
       const hills = (n3(x * 0.055, z * 0.055) * 0.6 + n3(x * 0.13, z * 0.13) * 0.27 + n3(x * 0.3, z * 0.3) * 0.1 + 0.45);
       const open = smooth(-1.5, 13, near); // keep the valleys around towns gentle
-      y += inland * (r * mask * ridge * open * 1.15 + Math.max(0, hills) * h * (0.3 + 0.7 * open));
+      // Range placement comes from the atlas. Keep local relief on the slopes,
+      // with a gentler transition to the original flat castle foundations.
+      const detail = (1 + r * 0.18) * mask * ridge * (0.25 + e) + Math.max(0, hills) * h * 0.44;
+      let y = 0.15 + 0.65 * smooth(0, 3, shore)
+        + inland * (e * (5 + 7 * e) + detail * open);
       const flat = 1 - smooth(0, 5, near);
       const ph = site.kind === 'capital' ? 3.6 : site.kind === 'home' ? 2.9 : 2.1;
       y = lerp(y, ph, flat);
@@ -90,90 +74,73 @@ export async function growLand(world, progress = () => {}) {
     }
   }
 
-  // Rivers: flood inland from the sea, so every drop has a way out, then follow the drops back.
+  // Use the same channels that shaped the provinces. Flow increases at
+  // every step, so processing segments by flow handles tributaries first.
   progress(0.55, 'Letting the rain find the sea'); await tick();
-  const G = 256, g = new Float32Array(G * G), down = new Int32Array(G * G).fill(-1), done = new Uint8Array(G * G), order = [];
-  const toG = (i) => Math.round((i / (G - 1)) * (R - 1));
-  const heap = new Heap();
-  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
-    const x = (i / (G - 1) - 0.5) * 2 * HALF, z = (j / (G - 1) - 0.5) * 2 * HALF;
-    let v = H[toG(j) * R + toG(i)] + n3(x * 0.2, z * 0.2) * 0.4;
-    for (const p of P) { const q = Math.hypot(p.x - x, p.z - z) - pad(p); if (q < 2) v += 4 * (2 - Math.max(0, q)); }
-    g[j * G + i] = v;
-    if (i === 0 || j === 0 || i === G - 1 || j === G - 1) { heap.push(v, j * G + i); done[j * G + i] = 1; }
-  }
-  while (heap.size) {
-    const c = heap.pop(); order.push(c);
-    const ci = c % G, cj = (c / G) | 0;
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      const i = ci + di, j = cj + dj, q = j * G + i;
-      if (i < 0 || j < 0 || i >= G || j >= G || done[q]) continue;
-      done[q] = 1; down[q] = c; g[q] = Math.max(g[q], g[c] + 0.0006); heap.push(g[q], q);
-    }
-  }
-  const flow = new Float32Array(G * G).fill(1);
-  for (let k = order.length - 1; k >= 0; k--) { const c = order[k]; if (down[c] >= 0) flow[down[c]] += flow[c] * (H[toG((c / G) | 0) * R + toG(c % G)] > 0 ? 1 : 0); }
-  const river = new Float32Array(R * R);
-  const stamp = (arr, x, z, rad, val, fn) => {
-    const s = (R - 1) / (2 * HALF), ci = (x + HALF) * s, cj = (z + HALF) * s, m = Math.ceil(rad * s) + 1;
-    for (let j = Math.max(0, Math.floor(cj - m)); j <= Math.min(R - 1, cj + m); j++) for (let i = Math.max(0, Math.floor(ci - m)); i <= Math.min(R - 1, ci + m); i++) {
-      const d = Math.hypot(i - ci, j - cj) / s / rad;
-      if (d < 1) { const k = j * R + i, v = val * (1 - d * d); if (v > arr[k]) arr[k] = v; if (fn) fn(k, 1 - d); }
+  const river = new Float32Array(R * R), road = new Float32Array(R * R);
+  const index = (x, z) => Math.round((z + HALF) * (R - 1) / (2 * HALF)) * R
+    + Math.round((x + HALF) * (R - 1) / (2 * HALF));
+  const stamp = (x, z, radius, apply) => {
+    const scale = (R - 1) / (2 * HALF), u = (x + HALF) * scale, v = (z + HALF) * scale;
+    const reach = radius * scale;
+    for (let j = Math.ceil(v - reach); j <= v + reach; j++) for (let i = Math.ceil(u - reach); i <= u + reach; i++) {
+      const d = Math.hypot(i - u, j - v) / reach;
+      if (d < 1) apply(j * R + i, d);
     }
   };
-  const posOf = (c) => {
-    const x = ((c % G) / (G - 1) - 0.5) * 2 * HALF, z = (((c / G) | 0) / (G - 1) - 0.5) * 2 * HALF;
-    return [x + n2(x * 0.17, z * 0.17) * 1.9, z + n2(x * 0.17 + 33, z * 0.17) * 1.9];
-  };
-  // Average each point with the next few downstream, so rivers bend instead of zigzagging.
-  const course = (c) => { let x = 0, z = 0, w = 0, q = c; for (let i = 0; i < 7 && q >= 0; i++) { const p = posOf(q), k = 7 - i; x += p[0] * k; z += p[1] * k; w += k; q = down[q]; } return [x / w, z / w]; };
-  for (let c = 0; c < G * G; c++) {
-    if (flow[c] < 420 || down[c] < 0) continue;
-    const [x0, z0] = course(c), [x1, z1] = course(down[c]);
-    const w = Math.min(1.25, 0.2 + Math.sqrt(flow[c] - 400) * 0.0135);
-    for (let s = 0; s < 4; s++) stamp(river, lerp(x0, x1, s / 4), lerp(z0, z1, s / 4), w * 1.6, 1);
+  const beds = new Float32Array(H.length).fill(Infinity);
+  const segments = world.rivers.flatMap((line) => line.slice(1).map((b, i) => [line[i], b]));
+  segments.sort(([a], [b]) => a[2] - b[2]);
+  for (const [a, b] of segments) {
+    const i = index(...a), j = index(...b);
+    beds[i] = Math.min(beds[i], Math.max(0.14, H[i] - 0.3));
+    beds[j] = Math.min(beds[j], Math.max(0.14, Math.min(beds[i] - 0.01, H[j] - 0.3)));
   }
-  for (let k = 0; k < R * R; k++) if (river[k] > 0 && H[k] > 0) {
-    const t = smooth(0, 0.8, river[k]);
-    H[k] -= t * Math.min(0.75, Math.max(0.1, H[k] - 0.12) * 0.6);
-    forest[k] *= 1 - t; farm[k] *= 1 - t;
+  const uncut = H.slice();
+  for (const [[x, z, flow], [u, v]] of segments) {
+    const start = beds[index(x, z)], end = beds[index(u, v)];
+    const width = Math.min(1.7, 0.36 + Math.sqrt(flow) * 0.023);
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6, bed = lerp(start, end, t);
+      stamp(lerp(x, u, t), lerp(z, v, t), width * 2.5, (k, d) => {
+        if (uncut[k] <= 0) return;
+        const open = smooth(0.35, 1.35, clearance[k]);
+        river[k] = Math.max(river[k], open * (1 - smooth(0.14, 0.4, d)));
+        H[k] = Math.min(H[k], lerp(uncut[k], bed, open * (1 - smooth(0.23, 1, d))));
+      });
+    }
   }
 
-  // Roads: cheapest route between neighbouring towns.
+  // Follow the exact border crossings used for marching and the phone preview.
   progress(0.68, 'Laying the roads'); await tick();
-  const road = new Float32Array(R * R);
-  const D = 160, cell = (x) => Math.max(0, Math.min(D - 1, Math.round(((x + HALF) / (2 * HALF)) * (D - 1))));
-  const hd = new Float32Array(D * D), rv = new Float32Array(D * D);
-  for (let j = 0; j < D; j++) for (let i = 0; i < D; i++) { const k = Math.round((j / (D - 1)) * (R - 1)) * R + Math.round((i / (D - 1)) * (R - 1)); hd[j * D + i] = H[k]; rv[j * D + i] = river[k]; }
-  const used = new Uint8Array(D * D);
   const bridges = [];
-  for (const p of P) {
-    const targets = p.adj.filter((a) => a > p.id);
-    if (!targets.length) continue;
-    const dist = new Float32Array(D * D).fill(1e9), prev = new Int32Array(D * D).fill(-1), hp = new Heap();
-    const s = cell(p.z) * D + cell(p.x);
-    dist[s] = 0; hp.push(0, s);
-    const left = new Set(targets.map((t) => cell(P[t].z) * D + cell(P[t].x)));
-    const seen = new Uint8Array(D * D);
-    while (hp.size && left.size) {
-      const c = hp.pop(); if (seen[c]) continue; seen[c] = 1; left.delete(c);
-      const ci = c % D, cj = (c / D) | 0;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        const i = ci + di, j = cj + dj; if ((!di && !dj) || i < 0 || j < 0 || i >= D || j >= D) continue;
-        const q = j * D + i; if (hd[q] < 0.25) continue;
-        const len = Math.hypot(di, dj), slope = Math.abs(hd[q] - hd[c]) / len;
-        const cost = dist[c] + len * (1 + slope * slope * 14 + slope * 3 + (rv[q] > 0.3 ? 4 : 0)) * (used[q] ? 0.45 : 1);
-        if (cost < dist[q]) { dist[q] = cost; prev[q] = c; hp.push(cost, q); }
+  for (const { points } of world.roads) {
+    const path = [];
+    for (let i = 1; i < points.length; i++) {
+      const [x, z] = points[i - 1], [u, v] = points[i];
+      for (let q = 0; q < 6; q++) {
+        const a = lerp(x, u, q / 6), b = lerp(z, v, q / 6);
+        stamp(a, b, 0.53, (k, d) => { if (H[k] > 0) road[k] = Math.max(road[k], 1 - d * d); });
+        path.push({ x: a, z: b, wet: river[index(a, b)] > 0.28 });
       }
     }
-    for (const t of targets) {
-      const pts = [];
-      for (let c = cell(P[t].z) * D + cell(P[t].x); c >= 0; c = prev[c]) { used[c] = 1; pts.push([((c % D) / (D - 1) - 0.5) * 2 * HALF, (((c / D) | 0) / (D - 1) - 0.5) * 2 * HALF]); }
-      for (let it = 0; it < 3; it++) for (let q = 1; q < pts.length - 1; q++) pts[q] = [(pts[q - 1][0] + pts[q][0] * 2 + pts[q + 1][0]) / 4, (pts[q - 1][1] + pts[q][1] * 2 + pts[q + 1][1]) / 4];
-      for (let q = 0; q < pts.length - 1; q++) for (let u = 0; u < 5; u++) stamp(road, lerp(pts[q][0], pts[q + 1][0], u / 5), lerp(pts[q][1], pts[q + 1][1], u / 5), 0.5, 1);
+    // One deck per crossing, including when two routes share this stretch.
+    for (let i = 0; i < path.length; i++) {
+      if (!path[i].wet) continue;
+      const a = path[Math.max(0, i - 3)];
+      while (i < path.length && path[i].wet) i++;
+      const b = path[Math.min(path.length - 1, i + 2)];
+      const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2;
+      if (bridges.some((p) => Math.hypot(x - p.x, z - p.z) < 1.5)) continue;
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const y0 = H[index(a.x, a.z)], y1 = H[index(b.x, b.z)];
+      bridges.push({ x, z, length, angle: Math.atan2(b.z - a.z, b.x - a.x), y0, y1 });
     }
   }
-  for (let k = 0; k < R * R; k++) if (road[k] > 0) { forest[k] *= 1 - Math.min(1, road[k] * 2); farm[k] *= 1 - road[k] * 0.8; }
+  for (let k = 0; k < R * R; k++) {
+    forest[k] *= 1 - Math.min(1, Math.max(river[k], road[k]) * 2);
+    farm[k] *= 1 - Math.max(river[k], road[k] * 0.8);
+  }
 
   // Soft shading in the hollows, baked once so it costs nothing while playing.
   progress(0.78, 'Settling the dust'); await tick();
