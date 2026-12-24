@@ -22,6 +22,11 @@ export const atCourt = (S, pid) => court(S, pid).filter((n) => n.captiveOf == nu
 export const holder = (S, pid, role) => atCourt(S, pid).find((n) => n.role === role);
 export const armiesOf = (S, pid) => S.armies.filter((a) => a.owner === pid);
 export const captives = (S, pid) => Object.values(S.npcs).filter((n) => n.alive && n.captiveOf === pid);
+// A kidnapping of this person that their house can still solve.
+export const unsolved = (S, n) => S.truths.some((t) => t.type === 'kidnap' && t.victim === n.court && !t.closed && !(t.expires <= S.now) && (t.npc ? t.npc === n.id : t.text.startsWith(n.name)));
+// Taken in secret: their house must not learn who holds them until the captor is proven guilty or names a price.
+// Saves from before n.hidden existed fall back on the unsolved crime.
+export const missing = (S, n) => n.captiveOf != null && (n.hidden ?? unsolved(S, n));
 export const has = (n, t) => !!n && n.traits.includes(t);
 export const lordName = (S, pid) => (pid == null ? 'Nobody' : `House ${P(S, pid).house}`);
 export const npcName = (S, id) => N(S, id)?.name ?? 'someone';

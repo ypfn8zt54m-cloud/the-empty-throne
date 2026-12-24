@@ -5,6 +5,8 @@ import { createGame, act, advanceTo, COLORS } from '../engine/game.js';
 import { nextDueAt } from '../engine/time.js';
 import { publicView, privateView } from '../engine/view.js';
 import { plan } from '../engine/ai.js';
+import { runPlots } from '../engine/plots.js';
+import { capture } from '../engine/war.js';
 import { COLD, NOTES } from '../content/letters.js';
 
 const lords = (n, bot = false) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, house: `House${i}`, color: COLORS[i], emblem: i, bot }));
@@ -62,6 +64,70 @@ test('nobody receives secrets that are not theirs', () => {
     const v = JSON.stringify(privateView(S, p.id));
     for (const k of ['loyalty', 'agentOf', '"points"', '"by":null', 'resolve', 'grudge', '"cold"', 'wrote']) assert.ok(!v.includes(k), k);
   }
+});
+
+// House 1 takes somebody from House 0 in the night. House 2 may be paid to look guilty.
+function kidnapped(frame = null) {
+  for (let seed = 1; seed < 60; seed++) {
+    const S = createGame({ seed, players: lords(3) });
+    const n = Object.values(S.npcs).find((x) => x.court === 0 && x.role === 'steward');
+    S.plots.push({ id: ++S.ids, by: 1, target: 0, type: 'kidnap', npc: n.id, frame, due: 0 });
+    runPlots(S);
+    if (n.captiveOf === 1 && (frame == null || S.truths[0].clues[2].points === frame)) return { S, n, t: S.truths[0] };
+  }
+  assert.fail('no kidnapping succeeded');
+}
+const seen = (S, n) => { const v = privateView(S, 0), m = v.court.find((x) => x.id === n.id); return { away: m.away, by: m.captiveOf, hint: m.hint, holds: v.others.filter((o) => o.holds.includes(n.id)).map((o) => o.id) }; };
+const MISSING = { away: true, by: null, hint: 'is missing', holds: [] };
+const HELD = { away: true, by: 1, hint: 'is held by House House1', holds: [1] };
+
+test('a kidnapper stays unknown until proven guilty', () => {
+  const { S, n, t } = kidnapped();
+  assert.deepEqual(seen(S, n), MISSING);
+  assert.ok(privateView(S, 1).captives.some((x) => x.id === n.id), 'the kidnapper sees their own dungeon');
+  // Asking each house in turn must not give it away either.
+  const ask = (to) => { try { act(S, 0, { type: 'offer', to, give: { gold: 1 }, wantNpc: n.id }); return 'sent'; } catch (e) { return e.message; } };
+  assert.equal(ask(1), 'They are not holding that prisoner.');
+  assert.equal(ask(1), ask(2));
+  const old = JSON.parse(JSON.stringify(S)); // a save from before this was tracked
+  delete old.npcs[n.id].hidden; delete old.truths[0].npc;
+  assert.deepEqual(seen(old, n), MISSING);
+  t.found = 4;
+  act(S, 0, { type: 'accuse', truth: t.id, pid: 1 });
+  assert.deepEqual(seen(S, n), HELD);
+  assert.equal(ask(1), 'sent');
+});
+
+test('a wrong accusation, or a cold trail, does not name the kidnapper', () => {
+  for (const frame of [null, 2]) {
+    const { S, n, t } = kidnapped(frame);
+    t.found = 4;
+    act(S, 0, { type: 'accuse', truth: t.id, pid: 2 });
+    assert.deepEqual(seen(S, n), MISSING);
+  }
+  const { S, n, t } = kidnapped();
+  S.now = t.expires + 1;
+  assert.deepEqual(seen(S, n), MISSING);
+});
+
+test('a kidnapper who names a price is known, and the ransom still works', () => {
+  const { S, n } = kidnapped();
+  assert.throws(() => act(S, 1, { type: 'offer', to: 0, giveNpc: n.id, give: { gold: 99999 } }));
+  act(S, 1, { type: 'offer', to: 2, giveNpc: n.id, want: { gold: 10 } }); // selling to somebody else tells the victim nothing
+  assert.deepEqual(seen(S, n), MISSING);
+  act(S, 1, { type: 'offer', to: 0, giveNpc: n.id, want: { gold: 10 } });
+  assert.deepEqual(seen(S, n), HELD);
+  act(S, 0, { type: 'accept', id: S.offers.find((f) => f.to === 0).id });
+  assert.equal(n.captiveOf, null);
+  assert.equal(seen(S, n).away, false);
+});
+
+test('everyone knows who holds a prisoner taken in battle', () => {
+  const { S, n } = kidnapped();
+  act(S, 1, { type: 'prisoner', npc: n.id, what: 'release' });
+  capture(S, n, 1, S.provinces[0]); // the old unsolved kidnapping must not hide this
+  assert.deepEqual(seen(S, n), HELD);
+  act(S, 0, { type: 'offer', to: 1, give: { gold: 1 }, wantNpc: n.id });
 });
 
 test('bad input is refused', () => {

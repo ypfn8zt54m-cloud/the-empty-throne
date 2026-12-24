@@ -39,7 +39,7 @@ const WRITE = {
   march() {
     const F = G.F, m = me(), A = camps(), a = A.find((x) => x.id === Number(F.army)) ?? A[0];
     if (!a) return { fields: '', text: 'Send our soldiers to war.', cost: {}, note: '', block: 'You have no army ready to march. Raise soldiers first. They are ready in one full season.' };
-    const captains = m.court.filter((n) => ['general', 'captain', 'champion'].includes(n.role) && n.captiveOf == null && !m.armies.some((x) => x !== a && x.general === n.id));
+    const captains = m.court.filter((n) => ['general', 'captain', 'champion'].includes(n.role) && !n.away && !m.armies.some((x) => x !== a && x.general === n.id));
     if (F.general === undefined) F.general = captains[0]?.id ?? '';
     const to = F.target === '' || F.target == null || Number(F.target) === a.loc ? null : prov(Number(F.target)), road = to && findPath(pub().provinces, a.loc, to.id);
     const g = captains.find((n) => n.id === Number(F.general)), lead = !!F.lead, feint = F.feint ? Number(F.feint) : null;

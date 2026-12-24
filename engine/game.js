@@ -8,7 +8,7 @@ import { WANTS, TRAITS } from '../content/people.js';
 import { REFUSALS } from '../content/letters.js';
 import {
   P, N, clamp, rand, chance, pick, ri, nid, log, tell, ask, remember, feel, honour, has, record,
-  lands, atCourt, court, holder, armiesOf, captives, lordName, skill, allied, pactsBetween, addPact,
+  lands, atCourt, court, holder, armiesOf, captives, missing, lordName, skill, allied, pactsBetween, addPact,
   makeNpc, fillCourt, killNpc, wrong,
 } from './core.js';
 import { makeArmy, army, dropArmy, goHome, moveArmies, finishBattles, runSieges } from './war.js';
@@ -145,13 +145,14 @@ const FREE = {
     const pact = ['peace', 'alliance', 'marriage'].includes(a.pact) ? a.pact : null;
     const giveNpc = a.giveNpc ? N(S, a.giveNpc) : null, wantNpc = a.wantNpc ? N(S, a.wantNpc) : null;
     need(!giveNpc || giveNpc.captiveOf === p.id, 'You are not holding that prisoner.');
-    need(!wantNpc || wantNpc.captiveOf === o.id, 'They are not holding that prisoner.');
+    need(!wantNpc || (wantNpc.captiveOf === o.id && !missing(S, wantNpc)), 'They are not holding that prisoner.');
     need(Object.keys(give).length || Object.keys(want).length || pact || giveNpc || wantNpc, 'The offer is empty.');
     need(afford(p, give), 'You do not have what you are offering.');
     need(S.offers.filter((x) => x.from === p.id).length < 6, 'You already have six offers waiting.');
     const f = { id: nid(S), from: p.id, to: o.id, give, want, pact, giveNpc: giveNpc?.id ?? null, wantNpc: wantNpc?.id ?? null, note: String(a.note ?? '').slice(0, 140), turn: S.turn };
     need(S.offers.filter(x => x.from === p.id && x.to === o.id).length < 3, 'Three offers are already waiting with that house.');
     S.offers.push(f);
+    if (giveNpc?.court === o.id) giveNpc.hidden = false; // naming a price tells them who has their person
     if (S.v === 2) {
       f.expires = S.now + 3 * S.seasonMs;
       f.given = giveNpc?.captivity || 0;
@@ -278,6 +279,7 @@ const FREE = {
     if (o.id === t.by || points) wrong(S, p.id, o.id, 35); else wrong(S, o.id, p.id, 15);
     if (o.id === t.by) {
       honour(S, o.id, -24);
+      if (t.npc && N(S, t.npc).captiveOf === o.id) N(S, t.npc).hidden = false;
       log(S, 'plot', `${lordName(S, p.id)} has proved it: ${lordName(S, o.id)} was behind it. ${t.text}`, { pid: o.id, prov: p.home });
     } else if (points) {
       honour(S, o.id, -14);

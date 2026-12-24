@@ -122,6 +122,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 - An open pop-up covers everything outside `<dialog id="sheet">`. That is why `openSheet` moves the toast into it.
 - `books` in `engine/game.js` feeds both the season and the phone's `forecast`. Change income or food there, not in `economy`, or the forecast will lie.
 - The house limit is five: colours, regions and the map layout all assume it.
+- `n.captiveOf` can be a secret. After a kidnapping, `missing(S, n)` in `engine/core.js` is true until the captor is proven guilty or offers a ransom. Check it before telling anyone who holds a prisoner.
 - `saves/` contains everybody's secrets. Never commit it, paste it or serve it.
 
 ## Before you finish
