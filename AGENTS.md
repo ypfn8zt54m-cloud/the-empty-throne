@@ -5,7 +5,7 @@ Read this file first. It is meant to replace reading the whole codebase: find yo
 - Working on the 3D map? Also read `docs/map.md`.
 - Want to know what is missing or untested? Read `docs/status.md`.
 - Why the game is the way it is: `GAME_DESIGN.md`. Items marked "(proposed)" were never confirmed by Gabriel, the owner.
-- Working on the phone screen? `docs/phone-redesign.html` is the new look, a standalone demo not yet built into the game. `CLAUDE_HANDOFF.md` explains it, and how the real-time version came about. It is a snapshot: where it disagrees with this file, this file wins.
+- Working on the phone screen? Start with the `public/phone/` rows below. Its look comes from Martin's demo in `docs/phone-redesign.html`. `CLAUDE_HANDOFF.md` explains that demo, and how the real-time version came about. It is a snapshot: where it disagrees with this file, this file wins.
 
 ## What this is
 
@@ -48,7 +48,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `content/rules.js` | Prices, buildings, plots, tactics, ambitions | `TAX`, `BUILDINGS`, `PLOTS`, `TACTICS`, `AMBITIONS` |
 | `content/people.js` | Names, roles, traits, wants, hint texts | `ROLES`, `TRAITS`, `WANTS`, `HINTS` |
 | `engine/core.js` | Helpers used by all rules | `rand`, `chance`, `pick`, `tell`, `log`, `ask`, `feel`, `record`, `makeNpc` |
-| `engine/game.js` | Setup, actions, seasons, economy | `createGame`, `act`, `advanceTo`, `settle`, `STEPS`, `applyEffects` |
+| `engine/game.js` | Setup, actions, seasons, economy | `createGame`, `act`, `advanceTo`, `settle`, `STEPS`, `books`, `forecast`, `applyEffects` |
 | `engine/time.js` | Deadlines and the length of a season | `startClock`, `nextDueAt`, `DECISION` |
 | `engine/legacy.js` | Finishes old turn-based saves | `resumeLegacy` |
 | `engine/war.js` | Marching, battles, sieges, capture, crowning | `moveArmies`, `resolveBattle`, `runSieges`, `takeProvince`, `crown` |
@@ -59,7 +59,13 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 | `server/lan.js` | Finds the Wi-Fi address for the join code | `lanAddress` |
 | `shared/world.js` | Map layout from a seed, used by server and browser | `makeWorld`, `findPath`, `REGIONS` |
 | `shared/emblems.js` | Shield emblems | `EMBLEMS`, `shieldSVG` |
-| `public/phone/main.js` | The whole phone interface | `PAGES` (tabs), `SHEETS` (pop-ups), `CLICK` (buttons) |
+| `public/phone/main.js` | Phone: connection, drawing, joining, taps | `draw`, `openSheet`, `openDecree`, `CLICK` (buttons) |
+| `public/phone/pages.js` | Phone: the five tabs, warnings and first tips | `PAGES`, `TIPS`, `warnings`, `promptCard` |
+| `public/phone/sheets.js` | Phone: pop-ups, except decrees | `SHEETS` |
+| `public/phone/letter.js` | Phone: the royal decree letter and its seal | `TYPES`, `WRITE`, `trouble`, `seal` |
+| `public/phone/map.js` | Phone: the small ink map | `map`, `tapped` |
+| `public/phone/art.js` | Phone: icons, faces of opinion, animations | `ICONS`, `faces`, `pressSeal` |
+| `public/phone/common.js` | Phone: shared state and helpers | `G`, `act`, `toast`, `esc` |
 | `public/clock.js` | Countdowns on both screens | `timer`, `syncClock` |
 | `public/connection.js` | Reconnecting, on both screens | `connectGame` |
 | `public/phone/portrait.js` | Draws faces as SVG | `portrait` |
@@ -89,7 +95,7 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 
 **New decree or other action.**
 1. Add a function to `DECREE`, `WORD` or `FREE` in `engine/game.js`.
-2. Add the button: a decree goes in the list `D` in `PAGES.rule`. Add a sheet with the same name to `SHEETS`, and a handler to `CLICK`.
+2. Add the button. A decree goes in `TYPES` and `WRITE` in `public/phone/letter.js`, and needs nothing else. Anything else gets a button in `PAGES` or `SHEETS`, and a handler in `CLICK`.
 3. Teach computer lords to use it in `botTurn`, or they never will.
 4. Add a test for it, including a refused bad input.
 
@@ -102,10 +108,12 @@ table  <--{t:'state', pub}---------  publicView(S)        } engine/view.js
 ## Easy to get wrong
 
 - `S.provinces[0]` is always the capital. Much of the code relies on it.
-- Some numbers are written twice, in the engine and again in `public/phone/main.js`: soldier costs, mercenary costs, feast and pardon costs, the bribe price, the 0.45 selling rate and the five house colours. Change both. The "4 seasons" text is also written out in both interfaces.
+- Some numbers are written twice, in the engine and again in `public/phone/`: soldier, mercenary, feast and pardon costs (`letter.js`), the bribe price (`pages.js`), gift and persuasion costs (`sheets.js`), the 0.45 selling rate (`main.js` and `sheets.js`) and the five house colours (`main.js`). Change both. The "4 seasons" text is also written out in both interfaces.
 - `B.` in `scene.js` is `build.js`. `U` is the set of values shared by the map shaders.
 - Timers belong in `timer()`, which updates by itself. Do not redraw a page or the map to move a clock.
-- The phone redraws the whole page on every update. Keep temporary form values in `F`, not in the page.
+- The phone redraws the whole page on every update. Keep temporary form values in `G.F`, not in the page. While ink or wax is moving `G.busy` stops the redraw, so always clear it in a `finally`.
+- An open pop-up covers everything outside `<dialog id="sheet">`. That is why `openSheet` moves the toast into it.
+- `books` in `engine/game.js` feeds both the season and the phone's `forecast`. Change income or food there, not in `economy`, or the forecast will lie.
 - The house limit is five: colours, regions and the map layout all assume it.
 - `saves/` contains everybody's secrets. Never commit it, paste it or serve it.
 
