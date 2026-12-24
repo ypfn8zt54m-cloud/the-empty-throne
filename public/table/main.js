@@ -44,21 +44,18 @@ async function render() {
   $('lobby').hidden = viewingGame; $('hud').hidden = !viewingGame;
   document.body.className = viewingGame ? 'game' : 'lobby';
   if (!viewingGame) { lastLog = null; queue.length = 0; next.busy = false; news.battle = null; clearTimeout(cardTimer); $('scene-card').hidden = true; return lobby(); }
-  const key = state.generation;
+  const key = state.pub.seed + ':' + state.pub.n;
   if (building) return;
   if (built !== key) {
     building = true; $('loading').hidden = false; $('loadText').textContent = 'Unrolling the map';
     await new Promise((r) => setTimeout(r, 40));
     try {
-      if (state.generation === key && viewingGame) {
-        table.synced = false;
-        await table.build(state.pub, state.world, (p, text) => { $('loadBar').style.width = p * 100 + '%'; $('loadText').textContent = text; });
-      }
+      table.synced = false;
+      await table.build(state.pub, (p, text) => { $('loadBar').style.width = p * 100 + '%'; $('loadText').textContent = text; });
+      built = key; makeLabels(state.pub); table.sync(state.pub);
+      table.camera.position.set(-60, 26, 74); table.controls.target.set(0, 4, 0);
+      if (table.battle) table.look(table.battle.cx, table.battle.cz, 27, 3.2, 7, 4.2); else table.overview(6);
     } finally { building = false; $('loading').hidden = true; }
-    if (state.generation !== key || !viewingGame) return render();
-    built = key; makeLabels(state.pub); table.sync(state.pub);
-    table.camera.position.set(-60, 26, 74); table.controls.target.set(0, 4, 0);
-    if (table.battle) table.look(table.battle.cx, table.battle.cz, 27, 3.2, 7, 4.2); else table.overview(6);
     // Opening a finished game still shows who won
     lastLog = (state.pub.phase === 'over' ? state.pub.log.at(-1).id - 1 : state.pub.log.at(-1)?.id) ?? 0;
     if (!state.started) return render();
@@ -70,8 +67,6 @@ async function render() {
 
 $('pace').insertAdjacentHTML('beforeend', SEASON_MINUTES.choices.map((n) => `<label><input type="radio" name="pace" value="${n}" ${n === SEASON_MINUTES.usual ? 'checked' : ''}>${n} minute${n > 1 ? 's' : ''}</label>`).join(''));
 function lobby() {
-  $('lobby').inert = state.drawing;
-  if (state.drawing) { $('lobbyNote').textContent = 'Preparing the map…'; return; }
   const s = state.seats;
   $('seats').innerHTML = s.map((x) => `<li>${shieldSVG(x.color, x.emblem, 34)}<span>${esc(x.name)} of House ${esc(x.house)}</span><em>${x.bot ? 'Computer' : x.online ? 'Ready' : 'Away'}</em>${state.host && !state.started ? `<button data-out="${x.i}" aria-label="Remove House ${esc(x.house)}">Remove</button>` : ''}</li>`).join('') || '<li><em>Nobody yet</em></li>';
   $('currentGame').hidden = !state.started;

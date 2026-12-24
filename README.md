@@ -19,9 +19,7 @@ If the link does not open, check that both devices are on the same trusted netwo
 
 Use **Menu → Pause** or **Resume** on the big screen. A phone has five seconds to reconnect before it appears away. If all humans are away, play pauses until a player returns. Host pauses and loaded games still require Resume. For a new device, use **Menu → Open seat** for that player only. The first person to claim it can see that house's secrets.
 
-The game saves in `saves/` after moves and timed events. **Back up both files together.** Each game has a private `<id>.json` with game progress and seat tokens, and a matching `<id>.land.json` with its map. Keep the save folder private. Older saves do not appear in the lobby.
-
-Loaded games start paused. If the table warns that autosaving failed, keep the server running while it retries.
+The game saves in `saves/` after moves and timed events. Loaded games start paused. If the table warns that autosaving failed, keep the server running while it retries. Saves contain everyone's secrets.
 
 ## How real time works
 

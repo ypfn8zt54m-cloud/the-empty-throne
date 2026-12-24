@@ -4,7 +4,7 @@ Last updated 2026-12-24. Keep this short, and correct it when it stops being tru
 
 ## Works
 
-Real-time play with seasons of 1, 2 or 3 minutes, timed battles, pause and resume, and Wi-Fi phone links. Each new save includes a separate terrain file shared by the table and phones. Older save formats are unsupported.
+Real-time play with seasons of 1, 2 or 3 minutes, timed battles, pause and resume, and Wi-Fi phone links. The host can finish a legacy save’s last rotation before switching to real time.
 
 The phone has Martin's look: the decree letter with its seal, a map for marching, a forecast of every store, warnings before food or gold runs out, and tips during the first year.
 
@@ -16,7 +16,7 @@ Computer lords hold grudges, offer trades, ransoms, alliances and threats, learn
 
 - A complete game on real phones over Wi-Fi. The new phone look was only tried in phone-sized browser windows, 375 and 320 wide.
 - Several people playing at once in real life. Automated tests cover the advertised LAN link, two WebSocket players, reconnecting, overlapping battles across a season boundary and a failed autosave.
-- Balance between people. The new terrain changes how often computer lords win from each region.
+- Balance between people. The numbers come from computer lords only. Lords from the marches win most often there: about 4 games in 10.
 
 ## In the design but not built
 
