@@ -2,7 +2,7 @@ import { startClock, nextDueAt, reaction, DECISION } from './time.js';
 import { endTurn, advance } from './legacy.js';
 // The game itself: setup, player actions and what happens each season.
 import { makeWorld, findPath, SEASONS, GOODS, REGIONS } from '../shared/world.js';
-import { TAX, RATIONS, PAY, BUILDINGS, PLOTS, AMBITIONS, PRICES, THRONE_SEASONS, SEASON_MINUTES, MAX_LEVY } from '../content/rules.js';
+import { TAX, RATIONS, PAY, BUILDINGS, PLOTS, AMBITIONS, PRICES, THRONE_SEASONS, SEASON_MINUTES, MAX_LEVY, RAID } from '../content/rules.js';
 import { EVENTS, LAWS } from '../content/events.js';
 import { WANTS, TRAITS } from '../content/people.js';
 import { REFUSALS } from '../content/letters.js';
@@ -12,6 +12,7 @@ import {
   makeNpc, fillCourt, killNpc, wrong,
 } from './core.js';
 import { makeArmy, army, dropArmy, goHome, moveArmies, finishBattles, runSieges } from './war.js';
+import { settleVillages, resettle, waste } from './raid.js';
 import { runPlots, spyReports, investigate } from './plots.js';
 import { botTurn, botAnswer, keepWord } from './ai.js';
 import { botOffer } from './envoy.js';
@@ -39,6 +40,7 @@ export function createGame({ seed, players, minutes = SEASON_MINUTES.usual, land
     b: p.kind === 'capital' ? { walls: 3 } : p.kind === 'home' ? { walls: 1 } : {},
     siege: null, takenTurn: -9,
   }));
+  settleVillages(S, w);
   // Lords are dealt their land at random.
   const seats = players.map((_, i) => i);
   for (let i = n - 1; i > 0; i--) { const j = ri(S, 0, i); [seats[i], seats[j]] = [seats[j], seats[i]]; }
@@ -384,6 +386,15 @@ const DECREE = {
     need(v && v.id !== x.loc, 'Pick somewhere else.');
     const path = findPath(S.provinces, x.loc, v.id);
     need(path, 'There is no road there.');
+    // With `raid`, the number of a village, they burn it and ride home. Without it they mean to stay.
+    if (a.raid != null) {
+      const village = v.villages?.find((y) => y.id === a.raid);
+      need(village, 'There is no such village.');
+      need(!village.burnt, `${village.name} is ash already.`);
+      need(v.owner !== p.id, 'Those are your own people.');
+      need(x.men >= RAID.least, `A raid needs at least ${RAID.least} men.`);
+      need(a.feint == null || a.feint !== v.owner, 'Nobody burns their own villages. Fly other banners.');
+    }
     if (a.lead) {
       need(N(S, p.ruler).captiveOf == null, 'You are in a dungeon.');
       need(!armiesOf(S, p.id).some(y => y.lock && y.lead), 'You are already in battle.');
@@ -404,6 +415,7 @@ const DECREE = {
       for (const y of armiesOf(S, p.id)) if (y !== x) y.lead = false;
     }
     x.feint = null;
+    if (a.raid != null) x.raid = a.raid; else delete x.raid;
     if (a.feint != null) { const o = other(S, p, a.feint); pay(p, { gold: 20 }); x.feint = o.id; }
     if (S.v === 2) x.due = S.now + S.seasonMs;
     x.path = path; x.target = v.id; x.status = 'march'; x.against = v.owner;
@@ -612,7 +624,7 @@ function books(S, p, rates, season = S.season) {
   const got = { iron: 0, timber: 2, salt: 0, horses: 0 };
   for (const v of L) {
     if (v.siege) continue;
-    const calm = clamp(1.15 - v.unrest / 120, 0.35, 1.1);
+    const calm = clamp(1.15 - v.unrest / 120, 0.35, 1.1) * (1 - waste(v) * 0.8); // nobody works in a burned village
     gold += (v.pop / 1000) * rates.rate * calm + (v.b.market || 0) * 13 * (S.law?.id === 'open-roads' ? 1.35 : 1);
     grain += (v.pop / 1000) * YIELD[v.biome] * HARVEST[season] * labour * (1 + (v.b.farms || 0) * 0.22) * calm * (v.resource === 'grain' && v.kind === 'wild' ? 1.5 : 1);
     const out = (v.kind === 'home' ? 8 : 6) * (1 + (v.b.workshop || 0) * 0.6) * calm;
@@ -703,9 +715,9 @@ export const STEPS = {
       drift('merchants', 50 + L.reduce((s, v) => s + (v.b.market || 0), 0) * 7 - (rates.pressure - 2) * 9 + (S.turn - p.lastWar > 4 ? 6 : -6));
       for (const v of L) {
         const t = 26 + rates.unrest + hunger * 30 + (1 - labour) * 50 - (p.ap.peasants - 50) * 0.25
-          - (v.b.church || 0) * 7 - (p.ap.clergy - 50) * 0.12 - Math.min(12, v.garrison / 60) - p.dread * 0.12 + (S.turn - v.takenTurn < 5 ? 14 : 0);
+          - (v.b.church || 0) * 7 - (p.ap.clergy - 50) * 0.12 - Math.min(12, v.garrison / 60) - p.dread * 0.12 + (S.turn - v.takenTurn < 5 ? 14 : 0) + waste(v) * 30;
         v.unrest = clamp(v.unrest + (clamp(t) - v.unrest) * 0.35);
-        const cap = { capital: 16000, home: 13000, wild: 6500 }[v.kind] * (1 + (v.b.farms || 0) * 0.12);
+        const cap = { capital: 16000, home: 13000, wild: 6500 }[v.kind] * (1 + (v.b.farms || 0) * 0.12) * (1 - waste(v) / 2);
         v.pop = Math.round(v.pop * (1 + 0.012 * (1 - v.pop / cap) * 2 - (v.unrest > 60 ? 0.02 : 0)));
         if (!v.lock && v.unrest > 72 && chance(S, (v.unrest - 66) / 70)) revolt(S, p, v);
       }
@@ -713,6 +725,7 @@ export const STEPS = {
       p.honour = clamp(p.honour + (p.honour < 50 ? 1 : 0));
       if (S.turn - p.lastWar === 9) tell(S, p.id, 'court', 'Your nobles have started calling you "the Gardener". It is not a compliment. They want a war.');
     }
+    resettle(S);
     for (const [pid, g] of Object.entries(tribute)) P(S, pid).res.gold += Math.round(g);
     if (S.law?.id === 'war-tax') [...S.players].sort((a, b) => a.res.gold - b.res.gold)[0].res.gold += 15 * S.players.length;
     // The empty throne makes everything worse with time.

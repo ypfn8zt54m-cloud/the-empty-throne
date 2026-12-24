@@ -1,24 +1,42 @@
 // The saved map is public and immutable. Never include player or game state.
 import { GW, N, cell, xOf, zOf, distanceField, sample } from './geography.js';
 
+// Near a border the cells around a point vote, and the closest ones count most. This rounds off the steps of the grid.
+const REACH = 3, SOFT = 1.1;
 function locator(own, main) {
   const edge = distanceField((c) => main[c] && [c - 1, c + 1, c - GW, c + GW].some((d) => main[d] && own[c] !== own[d]));
+  const votes = new Float64Array(32), ids = [], across = new Float64Array(2 * REACH + 1);
   return (x, z) => {
-    const c = cell(x, z);
-    if (edge[c] > 0) return { id: own[c], edge: sample(edge, x, z) + 0.5 };
-    // Each border lies halfway between two neighbouring grid points.
+    const c = cell(x, z), far = sample(edge, x, z) + 0.5, i0 = c % GW, j0 = Math.floor(c / GW);
+    if (edge[c] > REACH || i0 < REACH || j0 < REACH || i0 >= GW - REACH || j0 >= GW - REACH) return { id: own[c], edge: Math.max(0.5, far) };
     const dx = x - xOf(c), dz = z - zOf(c);
-    const side = (i, d) => own[c + i] === own[c] ? Infinity : 0.5 - d;
-    return { id: own[c], edge: Math.min(side(-1, -dx), side(1, dx), side(-GW, -dz), side(GW, dz)) };
+    let sum = 0;
+    ids.length = 0;
+    for (let i = -REACH; i <= REACH; i++) across[i + REACH] = Math.exp(-((i - dx) ** 2) / (2 * SOFT * SOFT));
+    for (let j = -REACH; j <= REACH; j++) {
+      const down = Math.exp(-((j - dz) ** 2) / (2 * SOFT * SOFT));
+      for (let i = -REACH; i <= REACH; i++) {
+        const id = own[c + j * GW + i], w = across[i + REACH] * down;
+        if (!ids.includes(id)) { ids.push(id); votes[id] = 0; }
+        votes[id] += w; sum += w;
+      }
+    }
+    let first = ids[0], second = 0;
+    for (const id of ids) if (votes[id] > votes[first]) first = id;
+    for (const id of ids) if (id !== first) second = Math.max(second, votes[id]);
+    // The margin of the vote says how far the border is, until nearly everybody agrees.
+    const lead = (votes[first] - second) / sum, t = Math.max(0, Math.min(1, (lead - 0.6) / 0.35));
+    return { id: first, edge: lead * SOFT * 1.3 * (1 - t) + Math.max(SOFT, far) * t };
   };
 }
 
 // Reconstruct the same samplers from generated or saved fields. No world
 // generation or seat selection is needed when opening a saved map.
-export function worldFrom({ seed, n, shape, provinces, rivers, roads }, grids) {
+// Maps saved before there were villages simply have none.
+export function worldFrom({ seed, n, shape, provinces, rivers, roads, villages = [] }, grids) {
   const { L, E, own, main, lake } = grids;
   return {
-    seed, n, shape, provinces, rivers, roads, grids,
+    seed, n, shape, provinces, rivers, roads, villages, grids,
     regions: provinces.slice(1, n + 1).map((p) => p.biome),
     locate: locator(own, main),
     coast: (x, z) => sample(L, x, z) / 8,
@@ -51,13 +69,13 @@ function decode(data, floats = false) {
   return Float32Array.from({ length: N }, (_, i) => view.getFloat32(4 * i, true));
 }
 
-export function packLand({ seed, n, shape, provinces, rivers, roads, grids }) {
+export function packLand({ seed, n, shape, provinces, rivers, roads, villages, grids }) {
   const { L, E, own, main, lake } = grids;
   return {
     v: VERSION, seed, n, shape,
     provinces: provinces.map(({ id, name, kind, homeOf, biome, resource, x, z, adj }) =>
       ({ id, name, kind, homeOf, biome, resource, x, z, adj })),
-    rivers, roads, coast: encode(L), height: encode(E),
+    rivers, roads, villages, coast: encode(L), height: encode(E),
     cells: encode(own.map((id, i) => id | (main[i] << 5) | (lake[i] << 6))),
   };
 }

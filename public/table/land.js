@@ -10,7 +10,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 const BIOMES = {
   //            ridge hills forest farm dry
-  highlands: { r: 17, h: 2.6, f: 0.42, a: 0.12, d: 0.35 },
+  highlands: { r: 9, h: 2.4, f: 0.42, a: 0.12, d: 0.35 },
   riverlands: { r: 0.6, h: 1.0, f: 0.22, a: 1.0, d: 0.0 },
   coast: { r: 1.6, h: 1.7, f: 0.3, a: 0.4, d: 0.25 },
   deepwood: { r: 4.2, h: 2.4, f: 1.0, a: 0.1, d: 0.0 },
@@ -60,9 +60,10 @@ export async function growLand(world, progress = () => {}) {
       const open = smooth(-1.5, 13, near); // keep the valleys around towns gentle
       // Range placement comes from the atlas. Keep local relief on the slopes,
       // with a gentler transition to the original flat castle foundations.
-      const detail = (1 + r * 0.18) * mask * ridge * (0.25 + e) + Math.max(0, hills) * h * 0.44;
+      const detail = (0.5 + r * 0.12) * mask * ridge * (0.2 + e) + Math.max(0, hills) * h * 0.38;
       let y = 0.15 + 0.65 * smooth(0, 3, shore)
-        + inland * (e * (5 + 7 * e) + detail * open);
+        + inland * (e * (3.6 + 2.6 * e) + detail * open);
+      if (y > 4.2) y = 4.2 + 2.1 * (1 - Math.exp((4.2 - y) / 2.1)); // no peak towers over the castles
       const flat = 1 - smooth(0, 5, near);
       const ph = site.kind === 'capital' ? 3.6 : site.kind === 'home' ? 2.9 : 2.1;
       y = lerp(y, ph, flat);
@@ -71,6 +72,26 @@ export async function growLand(world, progress = () => {}) {
       forest[k] = smooth(0.32, 0.6, f * 0.72 + clump * 0.7) * smooth(-0.5, 2, near);
       farm[k] = smooth(0.25, 0.6, a * 0.8 + n3(x * 0.06, z * 0.06 + 30) * 0.35 - Math.max(0, near) * 0.022) * smooth(-0.5, 1.2, near);
       dry[k] = d;
+    }
+  }
+
+  // Every village gets level ground, a clearing, and its own fields.
+  for (const v of world.villages) {
+    const reach = 6.5, scale = (R - 1) / (2 * HALF), u = (v.x + HALF) * scale, w = (v.z + HALF) * scale, around = [];
+    for (let j = Math.ceil(w - reach * scale); j <= w + reach * scale; j++) for (let i = Math.ceil(u - reach * scale); i <= u + reach * scale; i++) {
+      const d = Math.hypot(i - u, j - w) / scale;
+      if (d < reach && H[j * R + i] > 0) around.push([j * R + i, d]);
+    }
+    const core = around.filter(([, d]) => d < 1.8);
+    const y = Math.max(0.62, core.reduce((s, [k]) => s + H[k], 0) / core.length);
+    const grows = { farming: 1, mill: 1, herding: 0.75 }[v.kind] ?? 0.45;
+    for (const [k, d] of around) {
+      H[k] = lerp(y, H[k], smooth(1.6, 3.8, d));
+      clearance[k] = Math.min(clearance[k], d - 1.5); // rivers keep out, as they do at the towns
+      forest[k] *= smooth(1.9, 3.6, d);
+      // Ragged at the outside, or the fields look like a coin.
+      const wild = n3((k % R) * 0.09, Math.floor(k / R) * 0.09) * 1.5;
+      farm[k] = Math.max(farm[k] * smooth(1.2, 2, d), grows * smooth(1.5, 2.3, d) * (1 - smooth(3.4 + v.size * 0.4, 4.8 + v.size * 0.4, d + wild)));
     }
   }
 
@@ -114,13 +135,14 @@ export async function growLand(world, progress = () => {}) {
   // Follow the exact border crossings used for marching and the phone preview.
   progress(0.68, 'Laying the roads'); await tick();
   const bridges = [];
-  for (const { points } of world.roads) {
+  const ways = [...world.roads.map((q) => ({ points: q.points, broad: 0.53 })), ...world.villages.map((v) => ({ points: v.track, broad: 0.4 }))];
+  for (const { points, broad } of ways) {
     const path = [];
     for (let i = 1; i < points.length; i++) {
       const [x, z] = points[i - 1], [u, v] = points[i];
       for (let q = 0; q < 6; q++) {
         const a = lerp(x, u, q / 6), b = lerp(z, v, q / 6);
-        stamp(a, b, 0.53, (k, d) => { if (H[k] > 0) road[k] = Math.max(road[k], 1 - d * d); });
+        stamp(a, b, broad, (k, d) => { if (H[k] > 0) road[k] = Math.max(road[k], (1 - d * d) * (broad < 0.5 ? 0.62 : 1)); });
         path.push({ x: a, z: b, wet: river[index(a, b)] > 0.28 });
       }
     }
@@ -161,6 +183,7 @@ export async function growLand(world, progress = () => {}) {
   };
   const sample = (arr, x, z) => arr[Math.round(((z + HALF) / (2 * HALF)) * (R - 1)) * R + Math.round(((x + HALF) / (2 * HALF)) * (R - 1))] || 0;
 
+  // The last channel of mapB is 255 on living ground. Fire lowers it: see scorch in scene.js.
   const byte = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
   const mapA = new Uint8Array(R * R * 4), mapB = new Uint8Array(R * R * 4);
   for (let k = 0; k < R * R; k++) {
@@ -169,10 +192,16 @@ export async function growLand(world, progress = () => {}) {
   }
 
   // Province ids at a higher resolution, so borders stay crisp.
-  const I = 1024, ids = new Uint8Array(I * I);
-  for (let j = 0; j < I; j++) {
-    if (j % 128 === 0) { progress(0.8 + 0.12 * (j / I), 'Drawing the borders'); await tick(); }
-    for (let i = 0; i < I; i++) ids[j * I + i] = world.locate((i / (I - 1) - 0.5) * 2 * HALF, (j / (I - 1) - 0.5) * 2 * HALF).id;
+  // First every fourth point each way. In between only the squares that a border runs through are looked at.
+  const STEP = 4, K = 512 + 1, I = (K - 1) * STEP, ids = new Uint8Array(I * I), coarse = new Uint8Array(K * K);
+  const whose = (i, j) => world.locate((i / (I - 1) - 0.5) * 2 * HALF, (j / (I - 1) - 0.5) * 2 * HALF).id;
+  for (let j = 0; j < K; j++) for (let i = 0; i < K; i++) coarse[j * K + i] = whose(Math.min(I - 1, i * STEP), Math.min(I - 1, j * STEP));
+  for (let v = 0; v < K - 1; v++) {
+    if (v % 64 === 0) { progress(0.8 + 0.12 * (v / K), 'Drawing the borders'); await tick(); }
+    for (let u = 0; u < K - 1; u++) {
+      const c = v * K + u, id = coarse[c], one = id === coarse[c + 1] && id === coarse[c + K] && id === coarse[c + K + 1];
+      for (let j = v * STEP; j < (v + 1) * STEP; j++) for (let i = u * STEP; i < (u + 1) * STEP; i++) ids[j * I + i] = one ? id : whose(i, j);
+    }
   }
 
   const rnd = mulberry(world.seed ^ 0xabc);
@@ -184,7 +213,7 @@ export async function growLand(world, progress = () => {}) {
     if (rnd() > f * 0.95 + 0.012) continue;
     const s = Math.abs(height(x + 0.5, z) - y) + Math.abs(height(x, z + 0.5) - y);
     if (s > 1.1 || sample(road, x, z) > 0.1 || sample(river, x, z) > 0.1 || sample(farm, x, z) > 0.5) continue;
-    if (P.some((p) => Math.hypot(p.x - x, p.z - z) < pad(p) - 0.4)) continue;
+    if (P.some((p) => Math.hypot(p.x - x, p.z - z) < pad(p) - 0.4) || world.villages.some((v) => Math.hypot(v.x - x, v.z - z) < 2.3)) continue;
     trees.push({ x, y, z, conifer: rnd() < smooth(2.5, 6, y + n2(x * 0.05, z * 0.05) * 3.4), s: 0.6 + rnd() * 0.65, r: rnd() * 6.28, c: rnd() });
   }
   return { R, H, mapA, mapB, ids, I, height, trees, sample: (name, x, z) => sample({ river, road, forest, farm }[name], x, z), pad, bridges };

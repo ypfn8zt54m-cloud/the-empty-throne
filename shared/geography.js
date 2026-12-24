@@ -186,14 +186,14 @@ function sortWater(L) {
 
 // ---------------------------------------------------------------- mountains and rivers
 
-// Mountain ranges: start somewhere inland and walk both ways, turning slowly.
+// Mountain ranges, few and short: start somewhere inland and walk both ways, turning slowly.
 function ranges(L, cells, n, r) {
   const list = [], inland = cells.filter((c) => L[c] > 62);
-  for (let i = 0; i < 1 + Math.floor(r() * 2) + (n > 3 ? 1 : 0) && inland.length; i++) {
+  for (let i = 0, count = 1 + (r() < (n > 3 ? 0.7 : 0.25)); i < count && inland.length; i++) {
     const start = inland[Math.floor(r() * inland.length)], heading = r() * 7, line = [[X[start], Y[start]]];
     for (const back of [false, true]) {
       let x = X[start], y = Y[start], h = heading + (back ? Math.PI : 0);
-      for (let s = 0; s < 4 + r() * 4; s++) {
+      for (let s = 0; s < 2 + r() * 2; s++) {
         h += (r() - 0.5) * 0.7;
         x += Math.cos(h) * 42; y += Math.sin(h) * 42;
         if (x < 0 || y < 0 || x >= W || y >= H || L[cellOf(x, y)] < 26) break;
@@ -216,9 +216,9 @@ function heights(L, ridges, noise) {
       const from = line[i - 1], to = line[i];
       d = Math.min(d, lineDist(bentX, bentY, from[0], from[1], to[0], to[1]));
     }
-    const hills = Math.max(0, noise(x * 0.0085 + 20, y * 0.0085)) * 0.3;
-    const peaks = 0.72 * Math.exp(-((d / 24) ** 2)) * (0.72 + 0.5 * Math.abs(noise(x * 0.04, y * 0.04)));
-    const slopes = 0.16 * Math.exp(-((d / 58) ** 2));
+    const hills = Math.max(0, noise(x * 0.0085 + 20, y * 0.0085)) * 0.24;
+    const peaks = 0.5 * Math.exp(-((d / 24) ** 2)) * (0.72 + 0.5 * Math.abs(noise(x * 0.04, y * 0.04)));
+    const slopes = 0.12 * Math.exp(-((d / 58) ** 2));
     const rise = 0.06 + 0.2 * smooth(0, 130, L[c]);
     E[c] = Math.min(1, rise + (hills + peaks + slopes) * smooth(4, 48, L[c]) + noise(x * 0.05, y * 0.05) * 0.02);
   }

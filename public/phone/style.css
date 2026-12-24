@@ -92,7 +92,7 @@ main{padding:14px 14px calc(96px + env(safe-area-inset-bottom));max-width:560px;
 .map{background:#0a2532;border:1px solid var(--edge);border-radius:4px;overflow:hidden;cursor:pointer}
 .map>svg{width:100%;height:auto;color:#2f190c}.map text{font:10.5px var(--serif);text-anchor:middle;fill:#26130a;stroke:#eedfbc;stroke-width:2.6px;paint-order:stroke;stroke-linejoin:round}
 .map polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}.halo{stroke:#f3e4c0;stroke-width:5}.road{stroke:#8c1a1c;stroke-width:2.4;stroke-dasharray:1 5}
-.map .fire{color:#b3240f}.map .camp{color:#6e0f12}
+.map .fire{color:#b3240f}.map .hut{fill:#3a2110;opacity:.72}.map .ash{fill:none;stroke:#8c1a10;stroke-width:1.7;stroke-linecap:round}.map .camp{color:#6e0f12}
 
 /* what opens on top */
 dialog{border:0;outline:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;background:#030b12e0;color:var(--cream);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
